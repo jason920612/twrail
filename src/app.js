@@ -2273,6 +2273,7 @@ function metroCard() {
   const live = f?.batch
   const paired = live?.comparison
   const tracking = live?.tracking
+  const bounded = live?.bounded
   const batches = sample?.n
     ? card(
         '<h3>北捷 · 分鐘與批次推算</h3>' +
@@ -2286,11 +2287,21 @@ function metroCard() {
           group('下一筆 · 加入批次', metric(sample.corrected, sample.n)) +
           (sample.adaptive ? group('下一筆 · 分站校正', metric(sample.adaptive, sample.n)) : '') +
           (sample.tracked ? group('下一筆 · 連續追蹤', metric(sample.tracked, sample.n)) : '') +
+          (sample.bounded ? group('下一筆 · 限制異常值影響', metric(sample.bounded, sample.n)) : '') +
           group(
             '下一筆誤差 P95',
-            sample.plain.p95 + ' → ' + (sample.tracked ?? sample.adaptive ?? sample.corrected).p95 + ' 秒',
+            sample.plain.p95 +
+              ' → ' +
+              (sample.bounded ?? sample.tracked ?? sample.adaptive ?? sample.corrected).p95 +
+              ' 秒',
           ) +
           '<p>依分鐘與批次筆數推估時間範圍，再結合上一站的預測與不確定度。模型看不到來源與收件秒數，只核對更新時間。</p>' +
+          (bounded?.n
+            ? group('即時對照 · 提前至少 30 秒', bounded.n + ' 筆') +
+              group('同批連續追蹤', metric(bounded.plain, bounded.n)) +
+              group('限制異常值影響後', metric(bounded.corrected, bounded.n)) +
+              '<small>每次行程對站間時距的修正，以歷史中位數上下 15 秒為限。核對時完整計入誤差。</small>'
+            : '') +
           (tracking?.n
             ? group('即時追蹤 · 提前至少 30 秒', tracking.n + ' 筆') +
               group('同批分站校正', metric(tracking.plain, tracking.n)) +

@@ -2,7 +2,7 @@ import { compareMetro } from './metro-benchmark.mjs'
 import { simulateMinutes } from './sandbox-benchmark.mjs'
 import { compareToei } from './toei-benchmark.mjs'
 import { compareJR } from './jr-benchmark.mjs'
-import { batchStudy, receiptStudy } from '../src/receipt-study.js'
+import { batchLeadStudy, batchStudy, receiptStudy } from '../src/receipt-study.js'
 import { study, distinctUpdates } from '../src/minute-study.js'
 import fs from 'node:fs'
 import { geometry } from '../src/engine.js'
@@ -197,6 +197,12 @@ console.log(
       jrWindows: compareJR(net, route, core),
       terminalComparison: { fixedDwell: compareTerminals(oldRoute), pooled: compareTerminals(route) },
       metroRuntime: compareMetro(updates, route, core, report),
+      minuteLeadSeconds: Object.fromEntries(
+        Object.entries(batchLeadStudy(updates, route, core)).map(([k, x]) => [
+          k,
+          { tracked: report(x.tracked), bounded: report(x.bounded) },
+        ]),
+      ),
       minuteBatches: Object.fromEntries(
         Object.entries(batchStudy(updates, route, core)).map(([k, v]) => [k, report(v)]),
       ),

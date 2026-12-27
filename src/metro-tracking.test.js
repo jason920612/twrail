@@ -1,7 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { batchInputs, receiptForecasts, forwardBatch, forwardStats } from './receipt-study.js'
+import {
+  batchLeadStudy,
+  batchInputs,
+  receiptForecasts,
+  forwardBatch,
+  forwardStats,
+} from './receipt-study.js'
 const core = new WebAssembly.Instance(new WebAssembly.Module(readFileSync('public/rail.wasm'))).exports
 const route = () => ({ len: 1056 })
 
@@ -67,4 +73,50 @@ test('Continuous tracking scores only pre-issued estimates and skips old archive
     return [Math.abs(at - old), Math.abs(at - tracked)]
   })
   assert.deepEqual(saved.batch.tracking, expected)
+})
+
+test('Codelang bounds the influence of a run around an integer or half-second median', () => {
+  for (let offset = -90; offset <= 90; offset++) {
+    for (let median2 = -180; median2 <= 180; median2++)
+      assert.equal(core.boundedResidual(offset, median2), Math.max(-30, Math.min(30, offset * 2 - median2)))
+  }
+})
+
+test('bounded tracking keeps the original trajectory, freezes both estimates and scores uncapped misses', () => {
+  const timed = Object.assign(() => ({ len: 1056 }), {
+    metroTimes: { travel: { 'A-B': 90 }, dwell: { 'A-B': 30 } },
+  })
+  const state = {
+    batch: { clock: {}, issued: {}, history: [], shifts: { through: [0, 0, 0, 90], 'A-B': [0, 0, 0, 90] } },
+  }
+  forwardBatch(state, a, 670, timed, core)
+  const saved = JSON.parse(JSON.stringify(state))
+  const expected = state.batch.pending.map(([k, [p]]) => {
+    const actual = b.find((x) => x.dest === k.split('/')[1]).at
+    assert.equal(p.bounded.center - p.track.center, 4)
+    return [Math.abs(actual - Math.round(p.track.center)), Math.abs(actual - Math.round(p.bounded.center))]
+  })
+  for (const [, items] of state.batch.pending) for (const p of items) delete p.bounded
+  forwardBatch(state, b, 792, timed, core)
+  assert.equal(forwardStats(state).batch.bounded, undefined)
+  forwardBatch(saved, b, 792, timed, core)
+  assert.deepEqual(saved.batch.bounded, expected)
+  assert.equal(forwardStats(saved).batch.bounded.n, 12)
+  assert.ok(expected.some((x) => x[1] > 15))
+})
+
+test('lead bins use the actual earlier receipt after prediction without changing estimates', () => {
+  const run = (received) =>
+    batchLeadStudy(
+      [...a, ...b, ...c.map((r) => ({ ...r, received })), ...batch('D', 'E', 16, 1060)],
+      route,
+      core,
+    )
+  const early = run(900),
+    late = run(1000)
+  assert.equal(early.from60.bounded.length, 4)
+  assert.equal(early.from120.bounded.length, 8)
+  assert.equal(late.under30.bounded.length, 12)
+  for (const k of ['bounded', 'tracked'])
+    assert.deepEqual([...early.from60[k], ...early.from120[k]].sort(), late.under30[k].slice().sort())
 })

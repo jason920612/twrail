@@ -306,3 +306,14 @@ fn batchGain implements BatchGain {
     let weight [width,prior] = width*width*100000000/(width*width*100+12*prior);
     return [weight] = weight>1000000 ? 1000000 : weight;
 }
+
+// Twice the residual from the sample median, bounded to +/-15 seconds.
+// Doubled units preserve half seconds for even sample counts.
+intent BoundedResidual<i64>(offset:-90..90, median2:-180..180) -> -30..30 {
+    uses [];
+    ensures result == (offset*2-median2 < -30 ? -30 : (offset*2-median2 > 30 ? 30 : offset*2-median2));
+}
+fn boundedResidual implements BoundedResidual {
+    let delta [offset,median2] = offset*2-median2;
+    return [delta] = delta < -30 ? -30 : (delta > 30 ? 30 : delta);
+}
