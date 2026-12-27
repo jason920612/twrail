@@ -5,6 +5,7 @@ import gtfs from 'gtfs-realtime-bindings'
 import { url, readFeed, timetable, operatingDay } from './toei-static.mjs'
 import { updateTrip, scoreToei, reportToei } from '../src/toei.js'
 import { compareToei } from './toei-benchmark.mjs'
+import { newTram } from '../src/toei-tram.js'
 import { newPaths } from '../src/toei-path.js'
 
 const archive = 'local/toei.zip',
@@ -81,15 +82,17 @@ export function refreshToei(core, route) {
   busy = (async () => {
     try {
       await schedules()
-      if (!audit.pathModel) {
-        audit.pathModel = newPaths()
+      if (!audit.pathModel || !audit.tramModel) {
+        let seed
         if (audit.at) {
           try {
-            audit.pathModel = compareToei(route, core, null, { feed, until: audit.at }) ?? audit.pathModel
+            seed = compareToei(route, core, null, { feed, until: audit.at })
           } catch {
             // A damaged local archive must not block live ingestion.
           }
         }
+        audit.pathModel ??= seed?.pathModel ?? newPaths()
+        audit.tramModel ??= seed?.tramModel ?? newTram()
       }
       const [u, v] = await Promise.all([
         bytes(root + 'trip_update'),
@@ -107,8 +110,11 @@ export function refreshToei(core, route) {
       const path = 'local/toei-' + Math.floor(now / 60) + '-' + receivedMs + '.json.gz'
 
       const { trips, midnight } = build(now * 1000, current, core, audit)
-      for (const t of trips)
-        if (t.pathTrial?.active) current.trips[t.day + '/' + t.id.replace('⁻', '')].pathOffsets = t.offsets
+      for (const t of trips) {
+        const row = current.trips[t.day + '/' + t.id.replace('⁻', '')]
+        if (t.pathTrial?.active) row.pathOffsets = t.offsets
+        if (t.tramTimes) row.tramTimes = t.tramTimes
+      }
       if (audit.at === current.at) return
       scoreToei(audit, trips, current, midnight, core, now, route)
       current.stats = reportToei(audit)
@@ -143,7 +149,12 @@ export async function tokyoData(when, core, replay = false) {
     : when <= Date.now()
       ? history.snap
       : null
-  const { trips } = build(when, current, core, live ? { ...audit, pathModel: null } : current)
+  const { trips } = build(
+    when,
+    current,
+    core,
+    live ? { ...audit, pathModel: null, tramModel: null } : current,
+  )
   const stats = live ? reportToei(audit) : current?.stats
   return {
     tokyo: true,

@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { readFeed, timetable, operatingDay } from './toei-static.mjs'
 import { updateTrip, scoreToei, motionTimes, reportToei } from '../src/toei.js'
+import { newTram } from '../src/toei-tram.js'
 import { newPaths } from '../src/toei-path.js'
 
 // Replay only local files. Reconstruct the state from an empty learner in
@@ -11,7 +12,7 @@ export function compareToei(route, core, report, seed) {
   const files = tokyoFiles('local').slice(seed ? -240 : 0)
   if (!files.length || !fs.existsSync('local/toei.zip')) return null
   const feed = seed?.feed ?? readFeed(fs.readFileSync('local/toei.zip'))
-  const audit = { pending: {}, bias: {}, history: [], at: 0, pathModel: newPaths() }
+  const audit = { pending: {}, bias: {}, history: [], at: 0, pathModel: newPaths(), tramModel: newTram() }
   const baseline = { pending: {}, bias: {}, history: [], at: 0 }
   const trials = new Map(),
     paired = []
@@ -47,7 +48,7 @@ export function compareToei(route, core, report, seed) {
       .filter((t) => t.number === 6)
       .map((t) => updateTrip(t, snap, midnight, baseline, core))
       .filter(Boolean)
-      .map((t) => ({ ...t, tramFloor: undefined }))
+      .map((t) => ({ ...t, tramFloor: undefined, tramTimes: undefined }))
     scoreToei(baseline, original, snap, midnight, core, snap.received, route)
     for (const t of trips) {
       if (t.atSequence != null) {
@@ -77,10 +78,16 @@ export function compareToei(route, core, report, seed) {
     scoreToei(audit, trips, snap, midnight, core, snap.received, route)
     accepted++
   }
-  if (seed) return { ...audit.pathModel, history: [] }
+  if (seed)
+    return {
+      pathModel: { ...audit.pathModel, history: [] },
+      tramModel: { ...audit.tramModel, history: [] },
+    }
   return {
     snapshots: accepted,
     stops,
+    spans: reportToei(audit).spans,
+    spanTrials: reportToei(audit).spanTrials,
     paths: reportToei(audit).paths,
     transfers: reportToei(audit).transfers,
     tramAtNewIssue: reportToei(audit).tram,

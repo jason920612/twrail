@@ -984,7 +984,11 @@ function detail() {
     ' 節示意編組' +
     (w && t.operator ? ' · ' + esc(t.operator) + ' 鐵路' : '') +
     (t.toei && !w ? '<br>下一站公告到站 ' + hh(t.calls[v.i + 1][1]) : '') +
-    (t.tramFloor?.[t.calls[v.i + 1][3]] && !w ? '<br>都電推估採用車輛回報與班表站間時距' : '') +
+    (t.tramTimes?.[t.calls[v.i + 1][3]] != null && !w
+      ? '<br>都電推估採用近期多站回報'
+      : t.tramFloor?.[t.calls[v.i + 1][3]] && !w
+        ? '<br>都電推估採用車輛回報與班表站間時距'
+        : '') +
     (t.toei && t.measured && !w
       ? '<br>車輛回報 ' +
         hh(localTime(t.measured * 1000, true)) +
@@ -2093,6 +2097,7 @@ function riskCard() {
 function tokyoCard() {
   if (!tokyo || w || !data.toeiStats) return ''
   const s = data.toeiStats
+  const spans = s.spans
   const tram = s.tram
   const paths = s.paths
   const transfer = s.transfers?.[6]
@@ -2123,6 +2128,16 @@ function tokyoCard() {
           group('誤差 P95', tram.before.p95 + ' → ' + tram.after.p95 + ' 秒') +
           '<p>以新模型鎖定的相同車次與站序比較。已過期的公告只列入都電對照。</p>'
         : '<p>都電站間時間重建尚無本版配對。</p>') +
+      (s.spanTrials?.n
+        ? '<h3>都電 · 多站推估</h3>' +
+          group('已核對 / 實際採用', s.spanTrials.n + ' / ' + (spans?.n || 0) + ' 筆') +
+          (spans
+            ? group('平均絕對偏差', spans.base.mae + ' → ' + spans.trial.mae + ' 秒') +
+              group('相差 15 秒內', spans.base.hits + ' → ' + spans.trial.hits + ' 筆') +
+              group('偏差 P95', spans.base.p95 + ' → ' + spans.trial.p95 + ' 秒')
+            : '') +
+          '<p>公告過期時，以最近三站回報檢查班表是否高估剩餘時間。上方偏差只計算當時採用的預測。</p>'
+        : '') +
       '<p>預測提前 1 至 5 分鐘鎖定，與來源標註不確定度 30 秒以內的後續回報比較。未列入實際到站達標率。</p>' +
       (transfer
         ? '<h3>都電 · 轉乘緩衝</h3>' +

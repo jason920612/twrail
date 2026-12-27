@@ -60,9 +60,9 @@ export function learnPath(model, p, actual) {
   g.trialHits += Number(trial <= 15)
   model.history.push({ base, trial, active: p.active })
 }
-export function pathStats(model) {
+export function pathStats(model, includeInactive = false) {
   if (!model) return
-  const xs = model.history.filter((x) => x.active)
+  const xs = model.history.filter((x) => includeInactive || x.active)
   if (!xs.length) return
   const stats = (k) => {
     const errors = xs.map((x) => x[k]).sort((a, b) => a - b)

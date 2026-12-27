@@ -1,3 +1,4 @@
+import { newTram, observeTram, tramTrial, enableTram, scoreTram } from './toei-tram.js'
 import { observeTransfers, transferProfile, transferReport } from './toei-connections.js'
 import { pathTrial, learnPath, pathStats, newPaths } from './toei-path.js'
 
@@ -99,6 +100,12 @@ export function updateTrip(t, snap, midnight, learner, core) {
     if (!row.stopped && row.point && event?.[4] && event[1] === row.at && row.at <= snap.at)
       result.passing = { point: row.point, seq: row.seq, time: sec(row.at) }
   }
+  if (t.number === 6 && row) {
+    if (learner?.tramModel) {
+      result.tramTrial = tramTrial(learner.tramModel, result, row, times, snap, midnight)
+      if (result.tramTrial && enableTram(learner.tramModel)) result.tramTimes = result.tramTrial
+    } else if (row.tramTimes) result.tramTimes = row.tramTimes
+  }
   if (learner?.pathModel) {
     const path = pathTrial(result, row, times, snap, midnight, learner.pathModel)
     if (path) {
@@ -124,7 +131,9 @@ export function motionTimes(t, route, core) {
       offset += core.runFloor(metres, maxSpeed(t))
     }
     offsets.push(offset)
-    const correction = Math.max(t.offsets?.[call[3]] || 0, (t.tramFloor?.[call[3]] ?? -Infinity) - call[1])
+    const correction =
+      t.tramTimes?.[call[3]] ??
+      Math.max(t.offsets?.[call[3]] || 0, (t.tramFloor?.[call[3]] ?? -Infinity) - call[1])
     const weight = call[3] === t.atSequence ? 1000000 : 1
     // A previous published departure can be later than a subsequent stop
     // report. Anchor only the map trajectory, leaving passenger calls intact.
@@ -207,6 +216,7 @@ export function scoreToei(audit, trips, snap, midnight, core, issued, route) {
   if (!snap || snap.at <= audit.at) return
   const { pending, bias, history } = audit
   const model = (audit.pathModel ??= newPaths())
+  const tram = (audit.tramModel ??= newTram())
   const profiles = audit.transferProfile || {}
   for (const t of trips) {
     const trip = t.day + '/' + t.id.replace('⁻', ''),
@@ -238,6 +248,7 @@ export function scoreToei(audit, trips, snap, midnight, core, issued, route) {
         }
       }
     }
+    if (t.number === 6) observeTram(tram, t, trip, row, events, snap)
     const motion = route ? motionTimes(t, route, core) : null
     const path = t.pathTrial
     const alternate =
@@ -250,7 +261,16 @@ export function scoreToei(audit, trips, snap, midnight, core, issued, route) {
         : motion
     observeTransfers(audit, t, row, events, motion, midnight, issued, profiles[t.number])
     const previous =
-      route && t.tramFloor ? motionTimes({ ...t, tramFloor: undefined }, route, core) : motion
+      route && (t.tramFloor || t.tramTimes)
+        ? motionTimes({ ...t, tramFloor: undefined, tramTimes: undefined }, route, core)
+        : motion
+    const oldMotion =
+      route && t.tramTimes ? motionTimes({ ...t, tramTimes: undefined }, route, core) : motion
+    const trialMotion = t.tramTimes
+      ? motion
+      : route && t.tramTrial
+        ? motionTimes({ ...t, tramTimes: t.tramTrial }, route, core)
+        : null
     for (const [i, [station, a, , seq]] of t.calls.entries()) {
       const id = trip + '/' + seq,
         f = pending[id]
@@ -273,13 +293,14 @@ export function scoreToei(audit, trips, snap, midnight, core, issued, route) {
         const diff = ev[1] - f.eta
         if (Math.abs(diff) > 3600) continue
         f.done = true
+        if (f.tramPair) scoreTram(tram, f.tramPair, ev[1])
         if (f.path) learnPath(model, f.path, ev[1])
         if (Number.isFinite(f.tram)) {
           const samples = (audit.tram ??= [])
           samples.push({
             version: f.tramVersion,
             before: Math.abs(ev[1] - f.tram),
-            after: Math.abs(diff),
+            after: Math.abs(ev[1] - (f.tramPair?.base ?? f.eta)),
             collapsed: f.raw <= f.issued,
           })
           // An already expired source ETA cannot be used as a forecast
@@ -301,7 +322,8 @@ export function scoreToei(audit, trips, snap, midnight, core, issued, route) {
       }
       const eta = midnight + (motion?.[i][1] ?? a)
       const other = midnight + (alternate?.[i][1] ?? a)
-      const base = path?.active ? other : eta
+      const base = path?.active ? other : midnight + (oldMotion?.[i][1] ?? a)
+      const trial = trialMotion ? midnight + trialMotion[i][1] : base
       const rebuilt = t.tramFloor?.[seq] != null && seq > row.seq && ev?.[1] > 0
       if (
         !f &&
@@ -328,11 +350,14 @@ export function scoreToei(audit, trips, snap, midnight, core, issued, route) {
                 },
               }
             : {}),
+          ...(trial !== base ? { tramPair: { base, trial, active: !!t.tramTimes } } : {}),
           ...(t.number === 6 && previous ? { tram: midnight + previous[i][1], tramVersion: 2 } : {}),
         }
     }
   }
   for (const [id, f] of Object.entries(pending)) if (issued - f.eta > 7200) delete pending[id]
+  tram.history = tram.history.slice(-5000)
+  for (const [key, at] of Object.entries(tram.seen)) if (issued - at > 14400) delete tram.seen[key]
   audit.history = history.slice(-10000)
   model.history = model.history.slice(-10000)
   for (const [key, p] of Object.entries(audit.transferPending || {}))
@@ -356,6 +381,8 @@ export function reportToei(audit) {
   return {
     n,
     transfers: transferReport(audit.transferSamples),
+    spans: pathStats(audit.tramModel),
+    spanTrials: pathStats(audit.tramModel, true),
     paths: pathStats(audit.pathModel),
     pathCount: Object.values(audit.pathModel?.paths || {}).filter((xs) => xs.length >= 3).length,
     tram: samples.length
