@@ -12,6 +12,8 @@ import { study, distinctUpdates } from '../src/minute-study.js'
 import { normalizeHSR } from '../src/hsr.js'
 import { blankFilter, updateFilter, distinctReports, strategy } from '../src/quantized.js'
 import { lockMethods, methodSummary } from './tra-points.mjs'
+import { newMetroSpans, updateMetroSpans } from '../src/metro-spans.js'
+import { replayMetroSpans } from './metro-spans.mjs'
 import { blankMetro, ingestMetro, metroTrips, metroStats } from '../src/metro.js'
 import {
   newAudit,
@@ -442,6 +444,21 @@ const metroSession = (globalThis[Symbol.for('twrail.metro.' + process.cwd())] ??
   issue: '',
 })
 const { metro, forward } = metroSession
+if (!metro.spans) {
+  const file = 'local/metro-' + date(Date.now()) + '.jsonl'
+  try {
+    const snaps = fs
+      .readFileSync(file, 'utf8')
+      .trim()
+      .split('\n')
+      .slice(-480)
+      .map((line) => JSON.parse(line))
+      .filter((x) => x.at <= Date.now())
+    metro.spans = replayMetroSpans(snaps, rail, true)
+  } catch {
+    metro.spans = newMetroSpans()
+  }
+}
 // Score only closed minutes after the ingestion window.
 let lastStudy
 function blindStats(now) {
@@ -510,6 +527,7 @@ async function refreshMetro() {
       const raw = ingestMetro(metro, rows, now, network, route, rail)
       if (raw.length)
         fs.appendFileSync('local/blind-' + date(now) + '.jsonl', JSON.stringify({ at: now, raw }) + '\n')
+      if (metro.at > last) updateMetroSpans(metro.spans, metroTrips(metro, now, route, rail), now, rail)
       if (raw.length) save('local/metro.json', metro)
       if (raw.length) {
         forwardBatch(forward, raw, now / 1000, route, rail)

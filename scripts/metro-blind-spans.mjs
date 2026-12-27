@@ -1,0 +1,110 @@
+import { metroLines, metroTiming } from '../src/metro.js'
+import { spanCorrection } from '../src/metro-spans.js'
+import { residualKey, shiftedRuntime, updateShift } from '../src/metro-shift.js'
+import { batchInputs, receiptForecasts } from '../src/receipt-study.js'
+
+function pathFor(net, r) {
+  let result
+  for (const line of metroLines) {
+    const ids = net.lines[line]
+    if (!ids) continue
+    const a = ids.indexOf(r.station),
+      b = ids.indexOf(r.dest)
+    if (a < 0 || b < 0 || a === b) continue
+    const path = a < b ? ids.slice(a, b + 1) : ids.slice(b, a + 1).reverse()
+    if (path[1] !== r.next) continue
+    if (result && result.join('/') !== path.join('/')) return
+    result = path
+  }
+  return result?.slice(0, 11)
+}
+// The input is already masked. Only the ordinal batch clock, inferred minute
+// window and public route are available. Freeze the entire path on issue.
+export function blindSpans(masked, net, route, core) {
+  const pairs = receiptForecasts(masked, route, core, {}, true)
+  const issued = new Map(),
+    paths = {},
+    shifts = {},
+    out = []
+  for (const batch of Object.values(Object.groupBy(masked, (r) => r.received))) {
+    const updates = []
+    for (const [id, p] of issued) if (batch[0].received - p.tick > 420) issued.delete(id)
+    batch.sort(
+      (a, b) =>
+        String(a.dest).localeCompare(String(b.dest)) ||
+        String(a.station).localeCompare(String(b.station)) ||
+        a.minute - b.minute,
+    )
+    for (const r of batch) {
+      const path = pathFor(net, r)
+      if (!path) continue
+      const match = pairs.get(r.id),
+        prior = issued.get(match?.origin)
+      const center = r.minute * 60 + (r.start + r.stop - 1) / 2
+      const start = match?.refined ?? Math.round(center)
+      const chain = []
+      for (const p of prior?.chain ?? []) {
+        const i = p.path.indexOf(r.station)
+        if (i !== p.index + 1) continue
+        if (i < 10) chain.push({ ...p, index: i })
+        const elapsed = Math.round(center - p.center)
+        if (elapsed <= 0) continue
+        if (i === 1) {
+          updates.push({ residual: p.residual, elapsed })
+          continue
+        }
+        const key = p.path.slice(0, i + 1).join('/')
+        updates.push({ key, elapsed })
+        if (p.targets[i]) out.push({ origin: p.origin, id: r.id, issued: p.issued, i, ...p.targets[i] })
+      }
+      const targets = {}
+      let seconds = 0,
+        residual
+      for (let i = 1; i < path.length; i++) {
+        const a = path[i - 1],
+          b = path[i]
+        const key = residualKey(a, b, metroTiming(route, a, b))
+        if (!key) break
+        seconds += shiftedRuntime(shifts, key, core, true) ?? key.base
+        if (i === 1) {
+          residual = key
+          continue
+        }
+        const xs = paths[path.slice(0, i + 1).join('/')]
+        if (xs?.length >= 3)
+          targets[i] = { base: start + seconds, trial: start + seconds + spanCorrection(xs, seconds, core) }
+      }
+      chain.push({ origin: r.id, index: 0, path, targets, center, issued: r.received, residual })
+      issued.set(r.id, { chain, tick: r.received })
+      if (prior) issued.delete(match.origin)
+    }
+    for (const { key, elapsed, residual } of updates) {
+      if (!key) {
+        updateShift(shifts, residual, elapsed)
+        continue
+      }
+      const xs = (paths[key] ??= [])
+      xs.push(elapsed)
+      if (xs.length > 30) xs.shift()
+    }
+  }
+  return out
+}
+export function compareBlindSpans(rows, net, route, core, report) {
+  const masked = batchInputs(rows, core)
+  const cutoff = Math.floor((((masked.at(-1)?.received ?? 0) / 31) * 2) / 3) * 31
+  // Both wall clocks are confined to evaluation.
+  const forecasts = blindSpans(masked, net, route, core).filter(
+    (p) => p.issued > cutoff && rows[p.id].at - rows[p.origin].received >= 60,
+  )
+  const stats = (xs) =>
+    Object.fromEntries(
+      ['base', 'trial'].map((k) => [k, report(xs.map((p) => Math.abs(rows[p.id].at - p[k])))]),
+    )
+  return {
+    all: stats(forecasts),
+    byStops: Object.fromEntries(
+      Object.entries(Object.groupBy(forecasts, (p) => p.i)).map(([i, xs]) => [i, stats(xs)]),
+    ),
+  }
+}

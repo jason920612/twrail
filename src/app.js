@@ -988,6 +988,9 @@ function detail() {
     ' 節示意編組' +
     (w && t.operator ? ' · ' + esc(t.operator) + ' 鐵路' : '') +
     (t.toei && !w ? '<br>下一站公告到站 ' + hh(t.calls[v.i + 1][1]) : '') +
+    (t.spanOffsets && !w
+      ? '<br>北捷多站校正 · 已調整 ' + Object.keys(t.spanOffsets).length + ' 個後續站'
+      : '') +
     (t.tramTimes?.[t.calls[v.i + 1][3]] != null && !w
       ? '<br>都電推估採用近期多站回報'
       : t.tramFloor?.[t.calls[v.i + 1][3]] && !w
@@ -2334,6 +2337,7 @@ function precisionCard() {
 function metroCard() {
   const m = data?.metroStats
   if (!m || w || jp) return ''
+  const spans = m.spans
   const b = m.blind
   const r = b?.receipt
   const metric = (x, n) => x.mae + ' 秒 · ' + ((100 * x.hits) / n).toFixed(1) + '%'
@@ -2435,6 +2439,20 @@ function metroCard() {
       )
     : ''
   return (
+    (m.spanPaths
+      ? card(
+          '<h3>北捷 · 多站行程推估</h3>' +
+            group('有至少三筆的停站路徑', m.spanPaths + ' 組') +
+            group('目前套用的列車', (data.metro || []).filter((t) => t.spanOffsets).length + ' 班') +
+            (spans
+              ? group('已核對 / 已調整', spans.n + ' / ' + spans.used + ' 筆') +
+                group('平均絕對偏差', spans.base.mae + ' → ' + spans.selected.mae + ' 秒') +
+                group('相差 15 秒內', spans.base.hits + ' → ' + spans.selected.hits + ' 筆') +
+                group('偏差 P95', spans.base.p95 + ' → ' + spans.selected.p95 + ' 秒')
+              : '<small>等待新預測與回報配對</small>') +
+            '<p>以同車連續停站的總耗時校正第 2 至 10 站，供地圖與轉乘建議使用。比較至少提前 60 秒的預測與後續進站回報，包含來源秒數。實際停車時間另計。</p>',
+        )
+      : '') +
     forward +
     batches +
     receipt +

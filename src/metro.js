@@ -1,3 +1,4 @@
+import { applyMetroSpan, spanReport } from './metro-spans.js'
 import { residualKey, shiftedRuntime, updateShift } from './metro-shift.js'
 
 // Station feed contains no run ID. Identities below are local correlations,
@@ -140,17 +141,21 @@ export function metroTrips(state, now, route, core) {
         const dwell = i === r.path.length - 1 ? 0 : (metroTiming(route, s, r.path[i + 1])?.dwell ?? 30)
         return [s, clock, clock + dwell]
       })
-      return {
-        id: r.id,
-        metro: true,
-        kind: '北捷',
-        line: r.line,
-        color: r.color,
-        cars: r.line === '文湖線' ? 4 : 6,
-        observed: r.path[0],
-        margins,
-        calls,
-      }
+      return applyMetroSpan(
+        state.spans,
+        {
+          id: r.id,
+          metro: true,
+          kind: '北捷',
+          line: r.line,
+          color: r.color,
+          cars: r.line === '文湖線' ? 4 : 6,
+          observed: r.path[0],
+          margins,
+          calls,
+        },
+        r.at,
+      )
     })
 }
 export function metroStats(state) {
@@ -159,6 +164,8 @@ export function metroStats(state) {
   return {
     at: state.at,
     sections: items.length,
+    spans: spanReport(state.spans?.history),
+    spanPaths: Object.values(state.spans?.paths || {}).filter((xs) => xs.length >= 3).length,
     count: errors.length,
     hits: errors.filter((e) => e <= 15).length,
   }

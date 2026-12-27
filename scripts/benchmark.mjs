@@ -1,4 +1,6 @@
 import { compareBudget } from './tdx-benchmark.mjs'
+import { compareBlindSpans } from './metro-blind-spans.mjs'
+import { replayMetroSpans } from './metro-spans.mjs'
 import { compareMetro } from './metro-benchmark.mjs'
 import { simulateMinutes } from './sandbox-benchmark.mjs'
 import { compareToei } from './toei-benchmark.mjs'
@@ -48,6 +50,7 @@ const trials = []
 const traRanges = []
 const traMethods = []
 const traScales = []
+const metroSpans = []
 const records = [],
   blind = []
 for (const file of fs.readdirSync('local').sort()) {
@@ -147,7 +150,9 @@ for (const file of fs.readdirSync('local').sort()) {
   }
   if (/^metro-\d+\.jsonl$/.test(file)) {
     const seen = new Set()
-    for (const snap of load('local/' + file)) {
+    const frames = load('local/' + file)
+    metroSpans.push({ file, ...replayMetroSpans(frames, core) })
+    for (const snap of frames) {
       for (const t of snap.trips) {
         const [station, at] = t.calls[0],
           id = [file, t.id].join('/')
@@ -199,6 +204,8 @@ console.log(
       sandboxMinutes: simulateMinutes(net, core),
       jrWindows: compareJR(net, route, core),
       terminalComparison: { fixedDwell: compareTerminals(oldRoute), pooled: compareTerminals(route) },
+      metroSpans,
+      minuteSpans: compareBlindSpans(updates, net, route, core, report),
       metroRuntime: compareMetro(updates, route, core, report),
       minuteLeadSeconds: Object.fromEntries(
         Object.entries(batchLeadStudy(updates, route, core)).map(([k, x]) => [
