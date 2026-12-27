@@ -99,6 +99,7 @@ let original,
   planHTML = '',
   pending = null,
   request = 0,
+  loadingFrame = 0,
   ready = false,
   filter = '',
   lastClock = 0
@@ -438,6 +439,7 @@ function pick(id, fly = true) {
 }
 async function load() {
   const key = ++request
+  loadingFrame = key
   try {
     const res = await fetch(
       '/api/rail?region=' +
@@ -487,6 +489,8 @@ async function load() {
         $('#panel').innerHTML =
           empty('此時間沒有可用資料') + btn('retry', '重新同步') + btn('reset', '回到現在')
     }
+  } finally {
+    if (loadingFrame === key) loadingFrame = 0
   }
 }
 function title() {
@@ -617,6 +621,7 @@ function render() {
   }
   if (tab === 4 && tokyo && !w) {
     el.innerHTML =
+      replayCard() +
       tokyoCard() +
       card(
         stats(stat('運行中', list.length), stat('營運路線', lines().length)) +
@@ -627,6 +632,7 @@ function render() {
   if (tab === 4) {
     const m = w ? w.model : data.model
     el.innerHTML =
+      replayCard() +
       tokyoCard() +
       precisionCard() +
       jrCard() +
@@ -669,6 +675,7 @@ function render() {
   if (tab === 5) el.innerHTML = controls()
   if (tab === 6)
     el.innerHTML =
+      replayCard() +
       noticeCard() +
       tokyoCard() +
       riskCard() +
@@ -1391,10 +1398,21 @@ document.addEventListener('click', async (e) => {
     render()
   }
   if (act === 'pause') {
+    const leavingLive = live
     rate = rate ? 0 : 1
     live = false
     timeline()
     title()
+    if (leavingLive && !w) load()
+  }
+  if (act === 'frame' && !w && Number.isFinite(+id)) {
+    stopJourney()
+    at = +id
+    now = localTime(at, jp)
+    live = false
+    rate = 0
+    timeline()
+    await load()
   }
   if (act === 'reset') back()
   if (act === 'date')
@@ -1410,7 +1428,7 @@ document.addEventListener('click', async (e) => {
       at = ms
       now = localTime(ms, jp)
       live = false
-      rate = 1
+      rate = 0
       $('dialog').close()
       timeline()
       load()
@@ -1637,10 +1655,12 @@ document.addEventListener('change', (e) => {
   const { value: v, id, dataset } = e.target
   if (id === 'region') back(true)
   if (id === 'speed') {
+    const leavingLive = live
     rate = +v
     live = false
     timeline()
     title()
+    if (leavingLive && !w) load()
   }
   if (id === 'seek') seek(+v)
   if (id === 'sort') sort = v
@@ -1709,7 +1729,12 @@ async function init() {
       at = live ? Date.now() : at + rate * dt * 1000
       now = localTime(at, jp)
       if (old > 86000 && now < 100) load()
-      else if (!live && rate && at < Date.now() - 90000 && Math.floor(now / 60) !== Math.floor(old / 60))
+      else if (
+        !live &&
+        rate &&
+        !loadingFrame &&
+        (Math.floor(at / 30000) !== Math.floor(data?.replay?.when / 30000) || data?.replay?.next <= at)
+      )
         load()
       old = now
     }
@@ -1732,6 +1757,31 @@ init().catch((e) => {
   toast('載入失敗，請檢查資料服務')
 })
 
+function replayCard() {
+  const r = data?.replay
+  if (!r || w || live) return ''
+  const stamp = (ms) => hh(localTime(ms, jp))
+  return card(
+    '<h3>回放資料 · ' +
+      esc(data.day) +
+      '</h3>' +
+      group('回放時間', stamp(r.when)) +
+      group(
+        tokyo ? '都營來源時間' : jp ? '關西來源時間' : '台鐵來源時間',
+        r.source ? stamp(r.source) : '無有效快照',
+      ) +
+      (r.received ? group('本機收件', stamp(r.received)) : '') +
+      (r.metro ? group('北捷收件', stamp(r.metro)) : '') +
+      (r.legacy ? '<p>部分舊紀錄僅精確到秒或缺少收件時間，缺值時採來源時間。</p>' : '') +
+      '<p>動態依本機紀錄重建，班表與路網採目前可用版本。</p>' +
+      (r.previous || r.next
+        ? row(
+            r.previous ? btn('frame', '上一筆 ' + stamp(r.previous), '', r.previous) : '',
+            r.next ? btn('frame', '下一筆 ' + stamp(r.next), '', r.next) : '',
+          )
+        : ''),
+  )
+}
 function riskCard() {
   const r = data.risk
   if (!r || jp || w) return ''

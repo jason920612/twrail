@@ -1,4 +1,5 @@
 import { refreshNotices, noticesAt } from './notices.mjs'
+import { replayDay, metroAt, replayInfo } from './replay.mjs'
 import { dailyPatterns } from './jr-patterns.mjs'
 import { serviceClass } from '../src/jr-service.js'
 import { refreshToei, tokyoData } from './toei.mjs'
@@ -456,7 +457,11 @@ async function refreshMetro() {
       if (metro.at > last) {
         fs.appendFileSync(
           'local/metro-' + date(now) + '.jsonl',
-          JSON.stringify({ at: now, trips: metroTrips(metro, now, route, rail) }) + '\n',
+          JSON.stringify({
+            at: now,
+            trips: metroTrips(metro, now, route, rail),
+            stats: metroStats(metro),
+          }) + '\n',
         )
       }
       metroSession.issue = ''
@@ -466,16 +471,6 @@ async function refreshMetro() {
   })()
   await metroSession.busy
   metroSession.busy = null
-}
-function pastMetro(day, when) {
-  const file = 'local/metro-' + day + '.jsonl'
-  if (!fs.existsSync(file)) return []
-  const lines = fs.readFileSync(file, 'utf8').trim().split('\n')
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const item = JSON.parse(lines[i])
-    if (item.at <= when) return when - item.at <= 120000 ? item.trips : []
-  }
-  return []
 }
 export function setup(server) {
   const pollNotices = () => {
@@ -576,71 +571,53 @@ export function setup(server) {
     const when = Number(params.get('at')) || Date.now()
     try {
       if (Math.abs(when - Date.now()) > 365 * 86400000) throw Error('日期超出範圍')
-      const liveView = params.get('live') !== '0' && Math.abs(Date.now() - when) < 90000
+      const liveView =
+        (params.get('live') === '1' || (!params.has('at') && params.get('live') !== '0')) &&
+        Math.abs(Date.now() - when) < 90000
       if (params.get('region') === 'tokyo') {
-        const result = await tokyoData(when, rail, params.get('live') === '0')
+        const result = await tokyoData(when, rail, !liveView)
         result.notices = noticesAt('tokyo', when, liveView)
         return res.end(JSON.stringify(result))
       }
       const day = date(when, h)
-      let snap
-      const replayJR = jp && (params.get('live') === '0' || Math.abs(when - Date.now()) > 90000)
-      const forecastModel = replayJR ? fresh() : model
-      if (replayJR) {
-        const file = 'local/jp' + day + '.jsonl'
-        if (fs.existsSync(file) && when <= Date.now()) {
-          let last = 0
-          for (const line of fs.readFileSync(file, 'utf8').trim().split('\n')) {
-            if (!line) continue
-            const item = JSON.parse(line)
-            if (item.at <= last || item.at > when || (item.received ?? item.at) > when) continue
-            observe(forecastModel, item.rows, item.at, rail)
-            last = item.at
-            if (when - item.at <= 300000) snap = item
-          }
-        }
-        if (!snap) snap = { issue: '此時間沒有關西回報' }
-      } else if (when < Date.now() - 90000) {
-        const p = 'local/' + r + day + '.jsonl'
-        if (fs.existsSync(p))
-          snap = fs
-            .readFileSync(p, 'utf8')
-            .trim()
-            .split('\n')
-            .reverse()
-            .map((x) => JSON.parse(x))
-            .find(
-              (s) => s.at <= when && (s.received ?? s.at) <= when && when - s.at < (jp ? 300000 : 5400000),
-            )
+      let snap, history, metroFrame
+      if (!liveView) {
+        const future = when > Date.now()
+        history = replayDay('local/' + r + day + '.jsonl', when, jp ? 300000 : 5400000, rail)
+        snap = history.snap
+        if (jp && (!snap || future)) snap = { issue: '此時間沒有關西回報' }
+        if (!jp && !future) metroFrame = metroAt('local/metro-' + day + '.jsonl', when)
       } else {
         await busy[r]
         snap = latest[r]
       }
+      const replay = liveView ? undefined : replayInfo(when, snap, history, metroFrame)
       if (!jp) snap = recentTW(snap, when)
-      if (jp && snap?.at && Date.now() - snap.at > 300000 && when >= Date.now() - 90000)
-        snap = { issue: 'JR 資料已過期' }
+      if (jp && liveView && snap?.at && Date.now() - snap.at > 300000) snap = { issue: 'JR 資料已過期' }
       const result = {
         day,
         risk: jp || !liveView ? null : risk,
-        precision: replayJR ? undefined : summary(audits[r], Date.now()),
-        jrWindows: jp ? (replayJR ? snap.jrStats : windowStats(jrWindows)) : undefined,
-        bias: replayJR ? undefined : audits[r].bias,
-        calibrated: replayJR || when < Date.now() - 90000 ? snap?.at : latest[r]?.at,
+        replay,
+        precision: liveView ? summary(audits[r], Date.now()) : undefined,
+        jrWindows: jp ? (liveView ? windowStats(jrWindows) : snap.jrStats) : undefined,
+        bias: liveView ? audits[r].bias : undefined,
+        calibrated: liveView ? latest[r]?.at : replay.source,
         snap,
-        model: { ...forecastModel, last: undefined },
+        model: { ...(history?.model ?? model), last: undefined },
         trains: [],
       }
       if (!jp) {
         result.notices = noticesAt('tw', when, liveView)
-        await metroSession.busy
-        result.metro =
-          when < Date.now() - 90000 ? pastMetro(day, when) : metroTrips(metro, when, route, rail)
-        result.metroStats = {
-          ...metroStats(metro),
-          issue: metroSession.issue,
-          blind: blindStats(Date.now()),
-          forward: forwardStats(forward),
-        }
+        if (liveView) await metroSession.busy
+        result.metro = liveView ? metroTrips(metro, when, route, rail) : metroFrame?.trips || []
+        result.metroStats = liveView
+          ? {
+              ...metroStats(metro),
+              issue: metroSession.issue,
+              blind: blindStats(Date.now()),
+              forward: forwardStats(forward),
+            }
+          : metroFrame?.stats
         const [today, yesterday] = await Promise.all([
           schedule(day),
           schedule(date(when - 86400000)).catch(() => []),

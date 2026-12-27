@@ -1,5 +1,6 @@
 import fs from 'node:fs'
-import { gzipSync, gunzipSync } from 'node:zlib'
+import { gzipSync } from 'node:zlib'
+import { tokyoAt, replayInfo } from './replay.mjs'
 import gtfs from 'gtfs-realtime-bindings'
 import { url, readFeed, timetable, operatingDay } from './toei-static.mjs'
 import { updateTrip, scoreToei, reportToei } from '../src/toei.js'
@@ -67,19 +68,10 @@ export function decodeToei(updates, vehicles, now) {
   }
   return { at, trips, received: now }
 }
-function past(sec) {
-  for (let i = 0; i <= 3; i++) {
-    const path = 'local/toei-' + (Math.floor(sec / 60) - i) + '.json.gz'
-    if (!fs.existsSync(path)) continue
-    const x = JSON.parse(gunzipSync(fs.readFileSync(path)))
-    if (x.version && feed.info.feed_version !== x.version) continue
-    if (x.received <= sec && x.at <= sec && sec - x.at <= 180) return x
-  }
-}
-function build(when, latest, core, learn = false) {
+function build(when, latest, core, learner) {
   const midnight = Math.floor((when + 32400000) / 86400000) * 86400 - 32400
   const base = timetable(feed, when)
-  const trips = base.map((t) => updateTrip(t, latest, midnight, learn ? audit : null, core)).filter(Boolean)
+  const trips = base.map((t) => updateTrip(t, latest, midnight, learner, core)).filter(Boolean)
   return { trips, midnight }
 }
 export function refreshToei(core, route) {
@@ -91,16 +83,27 @@ export function refreshToei(core, route) {
         bytes(root + 'trip_update'),
         bytes(root + 'vehicle').catch(() => null),
       ])
-      const now = Math.floor(Date.now() / 1000)
+      const receivedMs = Date.now(),
+        now = Math.floor(receivedMs / 1000)
       const current = decodeToei(u, v, now)
       issue = ''
       if (snap?.at >= current.at) return
       current.version = feed.info.feed_version
       snap = current
-      const path = 'local/toei-' + Math.floor(now / 60) + '.json.gz'
-      if (!fs.existsSync(path)) fs.writeFileSync(path, gzipSync(JSON.stringify(current)))
-      const { trips, midnight } = build(now * 1000, current, core, true)
+      current.receivedMs = receivedMs
+      if (audit.at >= current.at) return
+      const path = 'local/toei-' + Math.floor(now / 60) + '-' + receivedMs + '.json.gz'
+
+      const { trips, midnight } = build(now * 1000, current, core, audit)
       scoreToei(audit, trips, current, midnight, core, now, route)
+      current.stats = reportToei(audit)
+      current.bias = Object.fromEntries(
+        Object.entries(audit.bias)
+          .filter(([, b]) => b.n >= 5 && b.candidateLoss < b.rawLoss && b.misses <= b.rawMisses)
+          .map(([k, b]) => [k, { ...b }]),
+      )
+      fs.writeFileSync(path + '.tmp', gzipSync(JSON.stringify(current)))
+      fs.renameSync(path + '.tmp', path)
       fs.writeFileSync(state + '.tmp', JSON.stringify(audit))
       fs.renameSync(state + '.tmp', state)
     } catch (e) {
@@ -115,14 +118,31 @@ export async function tokyoData(when, core, replay = false) {
   if (!feed) await busy
   if (!feed) throw Error('東京班表尚未取得')
   const live = !replay && Math.abs(Date.now() - when) < 90000
-  const current = live ? (snap && when / 1000 - snap.at < 180 ? snap : null) : past(when / 1000)
-  const { trips } = build(when, current, core, live)
+  const history = live ? null : tokyoAt('local', when, feed.info.feed_version)
+  const current = live
+    ? snap && when / 1000 - snap.at < 180
+      ? snap
+      : null
+    : when <= Date.now()
+      ? history.snap
+      : null
+  const { trips } = build(when, current, core, live ? audit : current)
+  const stats = live ? reportToei(audit) : current?.stats
   return {
     tokyo: true,
     trains: trips,
     day: operatingDay(when),
-    model: { sections: {}, version: 1, samples: audit.history.length, tests: 0, mae: 0 },
-    toeiStats: reportToei(audit),
+    model: { sections: {}, version: 1, samples: stats?.n || 0, tests: 0, mae: 0 },
+    toeiStats: stats,
+    replay: live
+      ? undefined
+      : replayInfo(
+          when,
+          current
+            ? { at: current.at * 1000, received: current.receivedMs ?? current.received * 1000 }
+            : null,
+          { ...history, legacy: current && !current.receivedMs ? 1 : 0 },
+        ),
     fares: feed.fares,
     version: feed.info.feed_version,
     snap: { at: current?.at * 1000 || 0, issue: !trips.length ? '該日期未涵蓋於班表' : live ? issue : '' },

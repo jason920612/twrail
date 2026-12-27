@@ -1,3 +1,4 @@
+import { tokyoFiles } from './replay.mjs'
 import fs from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { readFeed, timetable, operatingDay } from './toei-static.mjs'
@@ -6,10 +7,7 @@ import { updateTrip, scoreToei } from '../src/toei.js'
 // Replay only local files. Reconstruct the state from an empty learner in
 // ingestion order so that a later revision cannot influence an earlier ETA.
 export function compareToei(route, core, report) {
-  const files = fs
-    .readdirSync('local')
-    .filter((f) => /^toei-\d+\.json\.gz$/.test(f))
-    .sort()
+  const files = tokyoFiles('local')
   if (!files.length || !fs.existsSync('local/toei.zip')) return null
   const feed = readFeed(fs.readFileSync('local/toei.zip'))
   const audit = { pending: {}, bias: {}, history: [], at: 0 }
