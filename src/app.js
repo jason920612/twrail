@@ -834,7 +834,9 @@ function radarList() {
 }
 const duration = (s) =>
   s < 60 ? s + ' 秒' : Math.floor(s / 60) + ' 分' + (s % 60 ? ' ' + (s % 60) + ' 秒' : '')
-function transferNote(link) {
+function transferNote(leg, previous) {
+  const link = leg.connection
+  const detail = previous && (leg.kind === '北捷' || previous.kind === '北捷')
   if (!link) return ''
   return (
     '<small class="' +
@@ -843,6 +845,9 @@ function transferNote(link) {
     duration(link.slack) +
     ' · ' +
     (link.margin < 0 ? '緩衝差 ' + duration(-link.margin) : '已預留 ' + duration(link.reserve)) +
+    (detail
+      ? '<br>前車晚到預留 ' + duration(previous.late) + ' · 接續車提早預留 ' + duration(leg.early)
+      : '') +
     '</small>'
   )
 }
@@ -900,7 +905,7 @@ function plan() {
             '</small></div>' +
             r.legs
               .map(
-                (l) =>
+                (l, i) =>
                   (l.walkFrom
                     ? '<p>步行轉乘 ' + platformName(l.walkFrom) + ' → ' + platformName(l.origin) + '</p>'
                     : '') +
@@ -925,7 +930,7 @@ function plan() {
                       '</small>'
                     : '') +
                   boardingNote(l) +
-                  transferNote(l.connection) +
+                  transferNote(l, r.legs[i - 1]) +
                   noticeLabel(l.notices) +
                   '</div>',
               )
@@ -2463,6 +2468,16 @@ function metroCard() {
               )
               .join('') +
             '<p>以回報分鐘、批次順序、筆數與路網推算。分站數比較逐站相加和校正起點的結果。保留最近 5,000 筆新配對。以來源更新時間核對，不影響乘車建議。</p>',
+        )
+      : '') +
+    (m.buffers?.n
+      ? card(
+          '<h3>北捷 · 轉乘緩衝</h3>' +
+            group('提前至少 60 秒預測', m.buffers.n + ' 筆') +
+            group('晚到超出緩衝', m.buffers.late.before + ' → ' + m.buffers.late.after + ' 筆') +
+            group('提早超出緩衝', m.buffers.early.before + ' → ' + m.buffers.early.after + ' 筆') +
+            group('平均多留 · 晚到／提早', m.buffers.late.extra + '／' + m.buffers.early.extra + ' 秒') +
+            '<p>比較原緩衝與分方向調整後的結果。以進站回報核對，推估離站沿用預計停站時間。實際開車時間和轉乘結果尚未核對。</p>',
         )
       : '') +
     (m.spanPaths

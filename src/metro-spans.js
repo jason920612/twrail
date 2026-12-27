@@ -1,3 +1,4 @@
+import { bufferProfile, freezeBuffers, learnBuffers, newBuffers } from './metro-buffers.js'
 // The anonymous train identifier and the full ordered stop sequence must
 // remain consistent. Losing a station report breaks the learning chain.
 export const newMetroSpans = () => ({ at: 0, paths: {}, pending: {}, checks: {}, history: [] })
@@ -23,10 +24,13 @@ export function spanCorrection(ds, base, core) {
   const delta = limit(Math.round((mid + sum / a.length) / 2 - base), -120, 120)
   return core.sectionShift(0, delta, a.length)
 }
-export function updateMetroSpans(state, trips, when, core) {
+export function updateMetroSpans(state, trips, when, core, observeBuffers) {
   if (when <= state.at) return []
   const midnight = when - ((when + 28800000) % 86400000)
   const open = Array.from({ length: depth + 1 }, (_, i) => active(state.checks[i]))
+  const buffers = (state.buffers ??= newBuffers()),
+    profile = bufferProfile(buffers),
+    records = []
   const scored = [],
     updates = []
   for (const t of trips) {
@@ -41,7 +45,6 @@ export function updateMetroSpans(state, trips, when, core) {
     for (const [j, p] of queue.entries()) {
       const i = queue.length - j
       if (
-        i < 2 ||
         p.path[i] !== path[0] ||
         queue.slice(j).some((q, n) => p.path[n] !== q.path[0]) ||
         p.issued >= at ||
@@ -50,6 +53,11 @@ export function updateMetroSpans(state, trips, when, core) {
         continue
       const target = p.targets[i]
       const duration = (at - p.at) / 1000
+      if (!p.seed && at - p.issued >= 60000) {
+        const expected = target.used ? target.trial : target.base
+        records.push({ i, issued: p.issued, delta: duration - expected, ...p.buffers?.[i] })
+      }
+      if (i < 2) continue
       const key = p.path.slice(0, i + 1).join('/')
       updates.push({ key, duration })
       if (p.seed || !target.tested || at - p.issued < 60000) continue
@@ -64,7 +72,7 @@ export function updateMetroSpans(state, trips, when, core) {
         used: target.used,
       })
     }
-    const targets = {},
+    const targets = calls[1] ? { 1: { base: calls[1][1] - calls[0][1] } } : {},
       offsets = {}
     for (let i = 2; i < path.length; i++) {
       const [, a, d] = calls[i]
@@ -82,10 +90,20 @@ export function updateMetroSpans(state, trips, when, core) {
     }
     state.pending[t.id] = [
       ...queue.slice(1 - depth),
-      { at, issued: when, path, dest: calls.at(-1)[0], targets, offsets },
+      {
+        at,
+        issued: when,
+        path,
+        dest: calls.at(-1)[0],
+        targets,
+        offsets,
+        buffers: freezeBuffers(t, profile, path.length - 1),
+      },
     ]
   }
   // Never let the order of trains in a single download affect their forecasts.
+  learnBuffers(buffers, records)
+  if (observeBuffers) observeBuffers(records)
   for (const { key, duration } of updates) {
     const xs = (state.paths[key] ??= [])
     xs.push(duration)
@@ -105,6 +123,9 @@ export function updateMetroSpans(state, trips, when, core) {
 export function applyMetroSpan(state, t, at) {
   const p = state?.pending[t.id]?.at(-1)
   if (t.spanOffsets || !p || at !== p.at || p.path.some((s, i) => s !== t.calls[i]?.[0])) return t
+  for (const [i, b] of Object.entries(p.buffers || {})) {
+    if (b.late > b.base || b.early > b.base) (t.metroBuffers ??= {})[i] = b
+  }
   for (const [i, shift] of Object.entries(p.offsets)) {
     const c = t.calls[i]
     if (!c || c[0] !== p.path[i]) continue

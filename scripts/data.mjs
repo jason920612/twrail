@@ -445,7 +445,7 @@ const metroSession = (globalThis[Symbol.for('twrail.metro.' + process.cwd())] ??
   issue: '',
 })
 const { metro, forward } = metroSession
-if (!metro.spans) {
+if (!metro.spans?.buffers) {
   const file = 'local/metro-' + date(Date.now()) + '.jsonl'
   try {
     const snaps = fs
@@ -455,9 +455,11 @@ if (!metro.spans) {
       .slice(-480)
       .map((line) => JSON.parse(line))
       .filter((x) => x.at <= Date.now())
-    metro.spans = replayMetroSpans(snaps, rail, true)
+    const seeded = replayMetroSpans(snaps, rail, true)
+    if (metro.spans) metro.spans.buffers = seeded.buffers
+    else metro.spans = seeded
   } catch {
-    metro.spans = newMetroSpans()
+    metro.spans ??= newMetroSpans()
   }
 }
 if (!forward.multi) {

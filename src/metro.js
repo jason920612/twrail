@@ -1,3 +1,4 @@
+import { bufferReport } from './metro-buffers.js'
 import { applyMetroSpan, spanReport } from './metro-spans.js'
 import { residualKey, shiftedRuntime, updateShift } from './metro-shift.js'
 
@@ -164,6 +165,7 @@ export function metroStats(state) {
   return {
     at: state.at,
     sections: items.length,
+    buffers: bufferReport(state.spans?.buffers?.history),
     spans: spanReport(state.spans?.history),
     spanPaths: Object.values(state.spans?.paths || {}).filter((xs) => xs.length >= 3).length,
     count: errors.length,

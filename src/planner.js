@@ -48,6 +48,8 @@ export function timingBuffer(train, index, early = false) {
   const buffers = early && train?.departureMargins ? train.departureMargins : train?.margins
   const value = bounds ? (early ? arrival - bounds[0] : bounds[1] - arrival) : buffers?.[index]
   const base = Number.isFinite(value) ? Math.min(3600, Math.max(0, Math.ceil(value))) : 90
+  const learned = train?.metro && train.metroBuffers?.[index]
+  if (learned) return Math.min(3600, Math.max(base, learned[early ? 'early' : 'late'] || 0))
   const call = train?.calls?.[index]
   if (!call || !train.toei || !(call[3] > train.reportSequence) || !train.transferProfile) return base
   const lead = (early ? call[2] : passengerArrival(train, index)) - train.sourceSecond
