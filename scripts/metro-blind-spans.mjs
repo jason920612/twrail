@@ -20,11 +20,12 @@ function pathFor(net, r) {
 }
 // The input is already masked. Only the ordinal batch clock, inferred minute
 // window and public route are available. Freeze the entire path on issue.
-export function blindSpans(masked, net, route, core) {
-  const pairs = receiptForecasts(masked, route, core, {}, true)
-  const issued = new Map(),
-    paths = {},
-    shifts = {},
+export function blindSpans(masked, net, route, core, state = {}) {
+  const pairs = receiptForecasts(masked, route, core, (state.link ??= {}), true)
+  const issued = new Map(state.issued),
+    paths = (state.paths ??= {}),
+    refined = (state.refined ??= {}),
+    shifts = (state.shifts ??= {}),
     out = []
   for (const batch of Object.values(Object.groupBy(masked, (r) => r.received))) {
     const updates = []
@@ -49,6 +50,11 @@ export function blindSpans(masked, net, route, core) {
         if (i < 10) chain.push({ ...p, index: i })
         const elapsed = Math.round(center - p.center)
         if (elapsed <= 0) continue
+        // Estimate elapsed time relative to the previous station's filtered
+        // start. Use an independent endpoint to avoid training on the ETA itself.
+        const elapsedFromStart = Math.round(center - p.start)
+        const segment = p.path.slice(0, i + 1).join('/')
+        if (elapsedFromStart > 0) updates.push({ segment, elapsedFromStart })
         if (i === 1) {
           updates.push({ residual: p.residual, elapsed })
           continue
@@ -59,12 +65,15 @@ export function blindSpans(masked, net, route, core) {
       }
       const targets = {}
       let seconds = 0,
+        adjusted = 0,
         residual
       for (let i = 1; i < path.length; i++) {
         const a = path[i - 1],
           b = path[i]
         const key = residualKey(a, b, metroTiming(route, a, b))
         if (!key) break
+        const segment = refined[a + '/' + b]
+        adjusted += key.base + spanCorrection(segment, key.base, core)
         seconds += shiftedRuntime(shifts, key, core, true) ?? key.base
         if (i === 1) {
           residual = key
@@ -72,13 +81,24 @@ export function blindSpans(masked, net, route, core) {
         }
         const xs = paths[path.slice(0, i + 1).join('/')]
         if (xs?.length >= 3)
-          targets[i] = { base: start + seconds, trial: start + seconds + spanCorrection(xs, seconds, core) }
+          targets[i] = {
+            base: start + seconds,
+            trial: start + seconds + spanCorrection(xs, seconds, core),
+            refined:
+              start + adjusted + spanCorrection(refined[path.slice(0, i + 1).join('/')], adjusted, core),
+          }
       }
-      chain.push({ origin: r.id, index: 0, path, targets, center, issued: r.received, residual })
+      chain.push({ origin: r.id, index: 0, path, targets, center, start, issued: r.received, residual })
       issued.set(r.id, { chain, tick: r.received })
       if (prior) issued.delete(match.origin)
     }
-    for (const { key, elapsed, residual } of updates) {
+    for (const { key, elapsed, residual, segment, elapsedFromStart } of updates) {
+      if (segment) {
+        const xs = (refined[segment] ??= [])
+        xs.push(elapsedFromStart)
+        if (xs.length > 30) xs.shift()
+        continue
+      }
       if (!key) {
         updateShift(shifts, residual, elapsed)
         continue
@@ -88,6 +108,13 @@ export function blindSpans(masked, net, route, core) {
       if (xs.length > 30) xs.shift()
     }
   }
+  state.issued = [...issued]
+  // Discard unmatched prior-day associations once the ordinal horizon expires.
+  const tick = masked.at(-1)?.received
+  if (tick)
+    state.link.pending = state.link.pending
+      .map(([k, items]) => [k, items.filter((p) => tick - p.issued <= 420)])
+      .filter(([, items]) => items.length)
   return out
 }
 export function compareBlindSpans(rows, net, route, core, report) {
@@ -99,7 +126,7 @@ export function compareBlindSpans(rows, net, route, core, report) {
   )
   const stats = (xs) =>
     Object.fromEntries(
-      ['base', 'trial'].map((k) => [k, report(xs.map((p) => Math.abs(rows[p.id].at - p[k])))]),
+      ['base', 'trial', 'refined'].map((k) => [k, report(xs.map((p) => Math.abs(rows[p.id].at - p[k])))]),
     )
   return {
     all: stats(forecasts),

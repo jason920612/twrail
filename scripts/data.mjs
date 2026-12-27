@@ -13,6 +13,7 @@ import { normalizeHSR } from '../src/hsr.js'
 import { blankFilter, updateFilter, distinctReports, strategy } from '../src/quantized.js'
 import { lockMethods, methodSummary } from './tra-points.mjs'
 import { newMetroSpans, updateMetroSpans } from '../src/metro-spans.js'
+import { newBlindLive, seedBlindLive, updateBlindLive, blindLiveStats } from './metro-blind-live.mjs'
 import { replayMetroSpans } from './metro-spans.mjs'
 import { blankMetro, ingestMetro, metroTrips, metroStats } from '../src/metro.js'
 import {
@@ -459,6 +460,22 @@ if (!metro.spans) {
     metro.spans = newMetroSpans()
   }
 }
+if (!forward.multi) {
+  const now = Date.now(),
+    day = date(now)
+  try {
+    const snaps = fs
+      .readFileSync('local/blind-' + day + '.jsonl', 'utf8')
+      .trim()
+      .split('\n')
+      .slice(-480)
+      .map((line) => JSON.parse(line))
+      .filter((x) => x.at <= now)
+    forward.multi = seedBlindLive(snaps, day, network, route, rail)
+  } catch {
+    forward.multi = newBlindLive()
+  }
+}
 // Score only closed minutes after the ingestion window.
 let lastStudy
 function blindStats(now) {
@@ -531,6 +548,7 @@ async function refreshMetro() {
       if (raw.length) save('local/metro.json', metro)
       if (raw.length) {
         forwardBatch(forward, raw, now / 1000, route, rail)
+        updateBlindLive(forward.multi, raw, date(now), now, network, route, rail)
         save('local/metro-forward.json', forward)
       }
       if (metro.at > last) {
@@ -688,6 +706,7 @@ export function setup(server) {
               issue: metroSession.issue,
               blind: blindStats(Date.now()),
               forward: forwardStats(forward),
+              blindMulti: blindLiveStats(forward.multi),
             }
           : metroFrame?.stats
         const [today, yesterday] = await Promise.all([

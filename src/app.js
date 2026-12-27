@@ -2337,6 +2337,7 @@ function precisionCard() {
 function metroCard() {
   const m = data?.metroStats
   if (!m || w || jp) return ''
+  const multi = m.blindMulti
   const spans = m.spans
   const b = m.blind
   const r = b?.receipt
@@ -2439,6 +2440,31 @@ function metroCard() {
       )
     : ''
   return (
+    (multi?.n
+      ? card(
+          '<h3>北捷 · 多站分鐘盲測</h3>' +
+            group('提前至少 60 秒', multi.n + ' 筆') +
+            '<small>平均絕對偏差 · 15 秒內比例</small>' +
+            group('站間時間相加', metric(multi.base, multi.n)) +
+            group('學習跨站耗時', metric(multi.trial, multi.n)) +
+            group('校正起點後學習', metric(multi.refined, multi.n)) +
+            group(
+              '偏差 P95',
+              [multi.base, multi.trial, multi.refined].map((x) => x.p95).join(' → ') + ' 秒',
+            ) +
+            [multi.near, multi.far]
+              .map((x, i) =>
+                x
+                  ? group(
+                      (i ? '5 至 10 站' : '2 至 4 站') + ' · ' + x.n + ' 筆',
+                      x.base.mae + ' → ' + x.refined.mae + ' 秒',
+                    ) + group('相差 15 秒內', x.base.hits + ' → ' + x.refined.hits + ' 筆')
+                  : '',
+              )
+              .join('') +
+            '<p>以回報分鐘、批次順序、筆數與路網推算。分站數比較逐站相加和校正起點的結果。保留最近 5,000 筆新配對。以來源更新時間核對，不影響乘車建議。</p>',
+        )
+      : '') +
     (m.spanPaths
       ? card(
           '<h3>北捷 · 多站行程推估</h3>' +
