@@ -1,3 +1,5 @@
+import { replayStopWindows } from './toei-windows.mjs'
+import { stopWindowReport } from '../src/toei-windows.js'
 import { tokyoFiles } from './replay.mjs'
 import fs from 'node:fs'
 import { gunzipSync } from 'node:zlib'
@@ -85,6 +87,16 @@ export function compareToei(route, core, report, seed) {
     }
   return {
     snapshots: accepted,
+    stopWindows: fs.existsSync('local/precision-tokyo.json')
+      ? stopWindowReport(
+          replayStopWindows(
+            feed,
+            JSON.parse(fs.readFileSync('local/precision-tokyo.json')),
+            core,
+            audit.at,
+          ),
+        )
+      : undefined,
     stops,
     spans: reportToei(audit).spans,
     spanTrials: reportToei(audit).spanTrials,

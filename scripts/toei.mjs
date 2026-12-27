@@ -4,6 +4,8 @@ import { tokyoAt, replayInfo } from './replay.mjs'
 import gtfs from 'gtfs-realtime-bindings'
 import { url, readFeed, timetable, operatingDay } from './toei-static.mjs'
 import { updateTrip, scoreToei, reportToei } from '../src/toei.js'
+import { replayStopWindows } from './toei-windows.mjs'
+import { observeStopWindows, newStopWindows } from '../src/toei-windows.js'
 import { compareToei } from './toei-benchmark.mjs'
 import { newTram } from '../src/toei-tram.js'
 import { newPaths } from '../src/toei-path.js'
@@ -77,11 +79,14 @@ function build(when, latest, core, learner) {
   const trips = base.map((t) => updateTrip(t, latest, midnight, learner, core)).filter(Boolean)
   return { trips, midnight }
 }
-export function refreshToei(core, route) {
+export function refreshToei(core, route, precision) {
   if (busy) return busy
   busy = (async () => {
     try {
       await schedules()
+      if (precision && !audit.windows) {
+        audit.windows = audit.at ? replayStopWindows(feed, precision, core, audit.at) : newStopWindows()
+      }
       if (!audit.pathModel || !audit.tramModel) {
         let seed
         if (audit.at) {
@@ -116,6 +121,13 @@ export function refreshToei(core, route) {
         if (t.tramTimes) row.tramTimes = t.tramTimes
       }
       if (audit.at === current.at) return
+      if (precision) {
+        const locked = {
+          ...Object.fromEntries(precision.history.slice(-500).map((f) => [f.id, f])),
+          ...precision.pending,
+        }
+        observeStopWindows(audit.windows, current, trips, locked, core)
+      }
       scoreToei(audit, trips, current, midnight, core, now, route)
       current.stats = reportToei(audit)
       current.legs = audit.legs

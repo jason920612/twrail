@@ -1,4 +1,5 @@
 import { newTram, observeTram, tramTrial, enableTram, scoreTram } from './toei-tram.js'
+import { stopWindowReport } from './toei-windows.js'
 import { observeTransfers, transferProfile, transferReport } from './toei-connections.js'
 import { pathTrial, learnPath, pathStats, newPaths } from './toei-path.js'
 
@@ -380,6 +381,7 @@ export function reportToei(audit) {
   })
   return {
     n,
+    stopWindows: stopWindowReport(audit.windows),
     transfers: transferReport(audit.transferSamples),
     spans: pathStats(audit.tramModel),
     spanTrials: pathStats(audit.tramModel, true),

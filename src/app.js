@@ -2105,6 +2105,7 @@ function riskCard() {
 function tokyoCard() {
   if (!tokyo || w || !data.toeiStats) return ''
   const s = data.toeiStats
+  const transitions = s.stopWindows
   const spans = s.spans
   const tram = s.tram
   const paths = s.paths
@@ -2116,6 +2117,32 @@ function tokyoCard() {
       group('已核對 / 等待後續回報', s.n + ' / ' + s.pending) +
       group('已學習站點與路線', s.groups + ' 組') +
       (s.n ? group('原始 / 校正後平均偏差', s.baseline + ' / ' + s.mae + ' 秒') : '') +
+      (transitions
+        ? '<h3>都營 · 車輛站序切換</h3>' +
+          group('鎖定預測 / 平均回報間隔', transitions.n + ' 筆 / ' + transitions.width + ' 秒') +
+          group('整段在 15 秒內', transitions.inside + ' 筆') +
+          group('跨過界線，無法判定', transitions.unknown + ' 筆') +
+          group('早逾 15 秒 / 晚逾 15 秒', transitions.early + ' / ' + transitions.late + ' 筆') +
+          '<details><summary>各線偏差方向</summary><small>預測偏早 / 偏晚 / 共核對（筆）</small>' +
+          transitions.lines
+            .map((x) =>
+              group(
+                esc(x.line.replace('都營 · ', '').replace('東京さくらトラム（都電荒川線）', '都電荒川線')),
+                x.early + ' / ' + x.late + ' / ' + x.n,
+              ),
+            )
+            .join('') +
+          '<small>按鎖定時的資料分組 · 偏早 / 偏晚 / 共核對</small>' +
+          (transitions.inputs ?? [])
+            .map((x) =>
+              group(
+                x.key === 'schedule' ? '僅班表' : x.key === 'dynamic' ? '有動態資料' : '舊版未標記',
+                x.early + ' / ' + x.late + ' / ' + x.n,
+              ),
+            )
+            .join('') +
+          '</details><p>以相鄰兩站車輛回報間的區間核對至少提前 60 秒鎖定的地圖預測。只衡量站序變化，不列入實測。</p>'
+        : '') +
       (s.pathCount
         ? '<h3>都營地下鐵 · 同路徑預測</h3>' +
           group('已有至少三筆的停站路徑', s.pathCount + ' 組') +
