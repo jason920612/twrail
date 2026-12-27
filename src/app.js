@@ -1,291 +1,1111 @@
+import { isJapan } from './japan.js'
 import './style.css'
-import {createElement,Radar,Route,TrainFront,ChartNoAxesCombined,Boxes,Settings2,MapPin,Play,Pause,Plus,Minus,LocateFixed,ArrowRight,ChevronRight,X,Globe,Waypoints,TimerReset,Landmark,Search,PanelLeftClose} from 'lucide'
-import {createMap,color} from './map.js'
-import {geometry,locate,buildTrips,plans,hh,localTime,clamp,distance} from './engine.js'
-import {world,positions,step,addTrip,addTrack,presets,rules} from './sandbox.js'
-const $=s=>document.querySelector(s)
-const ico=(i,size=18)=>createElement(i,{width:size,height:size}).outerHTML
-const esc=x=>String(x??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]))
-const btn=(act,text,cls='',id='')=>'<button class="'+cls+'" data-act="'+act+'" data-id="'+esc(id)+'">'+text+'</button>'
-const opt=(id,label,v)=>'<option value="'+esc(id)+'" '+(id===v?'selected':'')+'>'+esc(label)+'</option>'
-const select=(id,list,v)=>'<select id="'+id+'">'+list.map(x=>Array.isArray(x)?opt(...x,v):opt(x,x,v)).join('')+'</select>'
-const field=(label,content)=>'<label>'+label+'</label>'+content
-const card=s=>'<div class="card">'+s+'</div>'
-const stat=(a,b)=>'<div><small>'+a+'</small><b>'+b+'</b></div>'
-const stats=(...args)=>'<div class="stats">'+args.join('')+'</div>'
-const row=(...args)=>'<div class="row">'+args.join('')+'</div>'
-const group=(a,b='')=>'<div class="group">'+a+'<small>'+b+'</small></div>'
-const empty=s=>'<div class="empty">'+s+'</div>'
+import {
+  createElement,
+  Radar,
+  Route,
+  TrainFront,
+  ChartNoAxesCombined,
+  Boxes,
+  Settings2,
+  MapPin,
+  Play,
+  Pause,
+  Plus,
+  Minus,
+  LocateFixed,
+  ArrowRight,
+  X,
+  Waypoints,
+  TimerReset,
+  Search,
+  PanelLeftClose,
+} from 'lucide'
+import { createMap, color } from './map.js'
+import { geometry, locate, buildTrips, plans, hh, localTime, clamp, distance } from './engine.js'
+import { world, positions, step, addTrip, addTrack, presets, rules } from './sandbox.js'
+const $ = (s) => document.querySelector(s)
+const ico = (i, size = 18) => createElement(i, { width: size, height: size }).outerHTML
+const esc = (x) =>
+  String(x ?? '').replace(
+    /[&<>"']/g,
+    (s) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[s],
+  )
+const btn = (act, text, cls = '', id = '') =>
+  '<button class="' + cls + '" data-act="' + act + '" data-id="' + esc(id) + '">' + text + '</button>'
+const opt = (id, label, v) =>
+  '<option value="' + esc(id) + '" ' + (id === v ? 'selected' : '') + '>' + esc(label) + '</option>'
+const select = (id, list, v) =>
+  '<select id="' +
+  id +
+  '">' +
+  list.map((x) => (Array.isArray(x) ? opt(...x, v) : opt(x, x, v))).join('') +
+  '</select>'
+const field = (label, content) => '<label>' + label + '</label>' + content
+const card = (s) => '<div class="card">' + s + '</div>'
+const stat = (a, b) => '<div><small>' + a + '</small><b>' + b + '</b></div>'
+const stats = (...args) => '<div class="stats">' + args.join('') + '</div>'
+const row = (...args) => '<div class="row">' + args.join('') + '</div>'
+const group = (a, b = '') => '<div class="group">' + a + '<small>' + b + '</small></div>'
+const empty = (s) => '<div class="empty">' + s + '</div>'
 let timer
-function toast(s){$('#toast').textContent=s;clearTimeout(timer);timer=setTimeout(()=>$('#toast').textContent='',4200)}
-const tabs=[['雷達',Radar],['乘車',Route],['車站',TrainFront],['路線',Waypoints],['分析',ChartNoAxesCombined],['沙盒',Boxes],['資料',Settings2]]
-let original,net,route,data,core,trips=[],list=[],selected='',tab=0,jp=false,mode='3d',w=null,now=0,rate=1,follow='',live=true,at=Date.now(),station='1000',line='',query='',from='1000',to='3300',walk=300,sort='最快抵達',planHTML='',pending=null,request=0,ready=false,filter='',lastClock=0
-const view=createMap((type,id)=>{
- if(type==='train')pick(id)
- if(type==='station'){station=id;openTab(2);clear()}
- if(type==='ground'&&pending&&w){
-  const s=addTrack(w,pending.from,id,pending.name,pending.type)
-  if(s){setNet(w.net);station=s;toast('新車站已加入路網');openTab(2)}else toast('請確認資金、站距與自由建設規則')
-  pending=null
- }
-})
-function setNet(n){net=n;route=geometry(n);view.setNet(n)}
-function region(value){
- jp=value;$('#region').value=jp?'jp':'tw'
- station=from=jp?'0402':'1000';to=jp?'0416':'3300';line='';filter=query=planHTML=''
- view.fly(net.stops[from].p,11.9)
+function toast(s) {
+  $('#toast').textContent = s
+  clearTimeout(timer)
+  timer = setTimeout(() => ($('#toast').textContent = ''), 4200)
 }
-const belongs=s=>s.startsWith('X')||(s.startsWith('04')===jp)
-const name=s=>esc(net.stops[s]?.name||s)
-const lines=()=>Object.keys(net.lines).filter(l=>belongs(net.lines[l][0]))
-function choose(k,v){return select(k,Object.keys(net.stops).filter(belongs).map(s=>[s,net.stops[s].name]),v)}
-const badge=t=>'<span class="badge" style="--c:'+color(t)+'">'+esc(t.kind)+'</span>'
-const delay=t=>t.delay>0?'<small class="warn">晚 '+t.delay+' 分</small>':''
-const source=()=>w?'沙盒模擬':!live?'歷史 / 推演':data?.snap?.rows?(jp?'JR 區間推估':'TDX 校正'):data?.snap?.prior?'模型推估':'班表推估'
-function clear(){selected=follow='';view.stop();$('#detail').innerHTML=''}
-function pick(id,fly=true){
- selected=id;follow='';view.stop()
- const v=list.find(x=>x.t.id===id)
- if(!v){clear();toast('此班次目前未行駛');return}
- if(fly)view.fly(v.p,15.3,60)
- detail();radarList()
+const tabs = [
+  ['雷達', Radar],
+  ['乘車', Route],
+  ['車站', TrainFront],
+  ['路線', Waypoints],
+  ['分析', ChartNoAxesCombined],
+  ['沙盒', Boxes],
+  ['資料', Settings2],
+]
+let original,
+  net,
+  route,
+  data,
+  core,
+  trips = [],
+  list = [],
+  selected = '',
+  tab = 0,
+  jp = false,
+  mode = '3d',
+  w = null,
+  now = 0,
+  rate = 1,
+  follow = '',
+  live = true,
+  at = Date.now(),
+  station = '1000',
+  line = '',
+  query = '',
+  from = '1000',
+  to = '3300',
+  walk = 300,
+  sort = '最快抵達',
+  planHTML = '',
+  pending = null,
+  request = 0,
+  ready = false,
+  filter = '',
+  lastClock = 0
+let options = [],
+  journey = null
+function stopJourney() {
+  journey = null
+  view.journey([])
+  $('#journey').hidden = true
 }
-async function load(){
- const key=++request
- try{
-  const res=await fetch('/api/rail?region='+(jp?'jp':'tw')+'&at='+Math.round(at))
-  const d=await res.json()
-  if(key!==request||w)return
-  if(!res.ok)throw Error(d.issue)
-  data=d;trips=buildTrips(data,jp,net,route,core)
-  now=localTime(at,jp);ready=true;refresh()
-  if(!$('#panel').children.length||![1,2,3].includes(tab))render()
- }catch(e){if(key===request){toast('同步失敗 · '+e.message);if(!data)$('#panel').innerHTML=empty('無法取得資料')+btn('retry','重新同步')}}
+function trackPlan(index) {
+  const item = options[index]
+  if (!item) return
+  journey = { legs: structuredClone(item.legs), index: 0, walk, to, warn: false }
+  view.journey(item.legs.map((l) => route(l.origin, l.s, trips.find((t) => t.id === l.id)?.coast).points))
+  $('#journey').hidden = false
+  showTrip()
 }
-function title(){
- $('#title').innerHTML='<div class="between"><h1>'+['列車雷達','乘車規劃','車站看板','路線動態','學習與分析','沙盒控制台','資料中心'][tab]+'</h1><span class="status">'+source()+'</span>'+btn('collapse',ico(PanelLeftClose,16),'plain')+'</div>'
- $('#switch button:first-child').className=w?'':'active';$('#switch button:last-child').className=w?'active':''
- document.body.classList.toggle('sandbox',!!w);$('#region').disabled=!!w
-}
-function openTab(i){
- tab=i;document.body.classList.remove('collapsed')
- if(innerWidth<=850)clear()
- render()
-}
-function render(){
- title()
- $('nav').innerHTML=tabs.map(([s,i],j)=>btn('tab',ico(i,21)+s,j===tab?'active':'',j)).join('')
- const el=$('#panel')
- if(!ready){el.innerHTML=empty('正在同步鐵路資料…');return}
- if(!tab){
-  el.innerHTML='<input id="query" placeholder="搜尋車次、車站、車種" value="'+esc(query)+'">'+row(select('line',['所有路線',...lines()],line),select('filter',['所有車種',...new Set(trips.map(t=>t.kind))],filter))+'<div id="radarList"></div>'
-  radarList()
- }
- if(tab===1){
-  el.innerHTML=field('出發站',choose('from',from))+field('目的站',choose('to',to))+row(btn('swap','交換起訖'),select('sort',['最快抵達','最少轉乘','最低估價'],sort))+field('站內步行時間',select('walk',[[120,'2 分鐘'],[300,'5 分鐘'],[600,'10 分鐘']],walk))+btn('plan',ico(Search)+'搜尋班次','full primary')+'<p>'+(jp?'JR 京都線依當前區間推演，停靠與時間僅供模擬。':'使用當前時間及當日班表，最多轉乘兩次。')+' 票價為距離試算，轉乘指標為時間餘裕估計。</p><div id="plans">'+planHTML+'</div>'
- }
- if(tab===2){
-  const board=[]
-  for(const t of trips)for(const [s,a,d] of t.calls)if(s===station&&d>=now)board.push({t,a,d})
-  el.innerHTML=choose('station',station)+row(btn('locate',ico(MapPin)+'定位'),btn('start','由此出發'))+group('到站 / 開車',name(station))+(board.sort((a,b)=>a.d-b.d).slice(0,30).map(({t,a,d})=>card('<div class="between">'+badge(t)+' <b>'+esc(t.id)+'</b> → '+name(t.calls.at(-1)[0])+delay(t)+'</div><p class="mono">'+hh(a)+' / '+hh(d)+(w?' · '+(w.platform[t.id]||1)+' 月台':'')+'</p>')).join('')||empty('今日已無已知班次'))
- }
- if(tab===3){
-  const path=net.lines[line||lines()[0]]
-  el.innerHTML=select('line',lines(),line)+group('沿線車站',path.length+' 站')+path.map(s=>btn('station','<span>'+name(s)+'</span><small>'+list.filter(v=>v.a===s).length+' 班駛往下一站</small>','full between',s)).join('')
- }
- if(tab===4){
-  const m=w?w.model:data.model
-  el.innerHTML=riskCard()+card(stats(stat('模型版本','v'+m.version),stat('觀測樣本',m.samples))+group('平均絕對誤差',m.tests?m.mae.toFixed(1)+' 秒':'等待重複觀測')+'<p>依車種與站間區段學習行駛秒數。候選估計在下一次觀測誤差較低時才採用。</p>')+card(stats(stat('運行中',list.length),stat('有延誤紀錄',list.filter(v=>v.t.delay>0).length)))+group('已學習區間',Object.keys(m.sections).length+' 組')+(Object.entries(m.sections).sort((a,b)=>b[1].n-a[1].n).slice(0,60).map(([k,s])=>{const [kind,p]=k.split(':'),[a,b]=p.split('-');return card(name(a)+' → '+name(b)+' · '+esc(kind)+'<p>'+s.n+' 筆 · '+s.value+' 秒 · 舊版 '+(s.history.join(' / ')||'—')+'</p>')}).join('')||empty('持續收集站間觀測中'))
- }
- if(tab===5)el.innerHTML=controls()
- if(tab===6)el.innerHTML=riskCard()+card('<h3>'+ (jp?'JR 西日本 · 京都線':'國營臺灣鐵路')+'</h3>'+group('班次資料',trips.length+' 筆')+group('資料日期',esc(data.day))+group('動態來源',esc(data.snap?.issue|| (data.snap?.at?new Date(data.snap.at).toLocaleTimeString():'無歷史快照')))+'<p>台鐵 ODS 每日班表 · TDX 即時動態<br>TDX 依風險自動校正<br>JR 西日本列車走行位置 · 每分鐘更新<br>地圖與路網 © OpenStreetMap 貢獻者</p>')+card('<h3>位置精度</h3><p>列車沿近似軌跡推算。模型、股道與月台為示意。JR 區間內位置與延伸班次為模擬，不能作為搭乘依據。</p>')+(w?'':btn('retry','立即讀取','full'))
-}
-function matches(v){
- const t=v.t,q=query.trim().toLowerCase().replaceAll('台','臺')
- return (!filter||t.kind===filter)&&(!line||net.lines[line]?.includes(v.a)||net.lines[line]?.includes(v.b))&&(!q||t.id.toLowerCase().includes(q)||t.kind.includes(q)||t.calls.some(([s])=>net.stops[s].name.includes(q)))
-}
-function radarList(){
- const el=$('#radarList');if(!el)return
- const center=view.map.getCenter().toArray()
- const items=list.filter(matches).sort((a,b)=>distance(a.p,center)-distance(b.p,center))
- el.innerHTML=group('運行中列車',items.length+' 班 · 依距離排序')+(items.map(({t,a,b,speed})=>btn('pick','<div class="between"><span>'+badge(t)+'　<b>'+esc(t.id)+'</b></span>'+delay(t)+'<small>'+Math.round(speed*3.6)+' km/h</small></div><p>'+name(a)+ico(ArrowRight,14)+name(b)+'</p>','trip'+(t.id===selected?' active':''),t.id)).join('')||empty('目前沒有符合條件的列車'))
-}
-function plan(){
- const results=plans(trips,from,to,now,route,core,walk)
- if(sort==='最少轉乘')results.sort((a,b)=>a.legs.length-b.legs.length)
- if(sort==='最低估價')results.sort((a,b)=>a.price-b.price)
- planHTML=results.slice(0,10).map(r=>card('<div class="between"><b>'+hh(r.arrival).slice(0,5)+' 抵達</b><small>'+(jp?'票價待查':'約 NT$'+r.price)+'</small></div>'+r.legs.map(l=>'<div class="path">'+esc(l.kind)+' '+esc(l.id)+'<p>'+hh(l.start).slice(0,5)+' '+name(l.origin)+' → '+name(l.s)+'</p>'+(l.chance<100?'<small class="warn">轉乘餘裕 '+l.chance+' / 100</small>':'')+'</div>').join(''))).join('')||empty('此時間無可用班次')
- $('#plans').innerHTML=planHTML
-}
-function detail(){
- const v=list.find(v=>v.t.id===selected)
- if(!v){clear();return}
- const {t,a,b}=v,c=w?.cars[t.id]
- $('#detail').innerHTML='<div class="between"><h2>'+badge(t)+'　'+esc(t.id)+'</h2>'+delay(t)+btn('close',ico(X),'plain')+'</div><div class="between">'+name(a)+ico(ArrowRight)+name(b)+'</div><div id="telemetry"></div>'+row(btn('follow','追蹤','','follow'),btn('follow','車頭','','cab'),btn('follow','車窗','','window'),btn('follow','自由','',''))+'<p>'+(w||jp||t.observed?source():data?.snap?.prior?'模型推估':'班表推估')+' · '+t.cars+' 節示意編組'+(t.observed?' · 觀測 '+name(t.observed):'')+'</p>'+
- (c?'<hr>'+row(btn('manual',c.manual?'自動駕駛':'手動駕駛'),btn('doors',c.doors?'關門':'開門'))+ (c.manual?field('動力 / 煞車','<input class="full" id="drive" type="range" min="-15" max="10" value="'+(c.power-c.brake)+'">'):'')+row(btn('go','放行'),btn('hold','延遲 3 分'),btn('remove','移除'))+field('指定月台',select('platform',[1,2,3,4],w.platform[t.id]||1)):'')
- telemetry()
-}
-function telemetry(){
- const v=list.find(x=>x.t.id===selected)
- if(!v||!$('#telemetry'))return
- $('#telemetry').innerHTML=stats(stat('推估 km/h',Math.round(v.speed*3.6)),stat('預定到站',hh(v.t.calls[v.i+1][1]).slice(0,5)))+(w?'<small>載客 '+w.cars[selected].people+' 人 · 受損 '+Math.floor(w.cars[selected].wear)+'%</small>':'')
-}
-function controls(){
- const saves=Object.keys(localStorage).filter(k=>k.startsWith('rail:'))
- const menu=row(btn('new','建立世界','primary'),btn('live','回真實世界'))+(saves.length?row(select('saveList',saves.map(s=>[s,s.slice(5)])),btn('read','載入')):'')
- if(!w)return menu+card('<h3>從這一刻開始</h3><p>複製目前路網和班次，獨立駕駛、調度或經營。可先選擇歷史時間，再從該時刻建立世界。</p>')
- return menu+group(esc(w.name),esc(w.preset))+'<div id="money"></div>'+row(btn('save','儲存世界'),btn('add','加開列車'))+
- field('調度優先目標',select('goal',[[0,'降低誤點'],[1,'增加通行量'],[2,'減少等待'],[3,'轉乘銜接'],[4,'節能']],w.goal))+
- field('票價', '<input id="fare" type="number" min="0" max="5000" value="'+w.fare+'">')+group('車站調度')+choose('controlStation',station)+row(btn('red',w.red.includes(station)?'開放號誌':'紅燈'),btn('closed',w.closed.includes(station)?'重開車站':'封站'))+btn('build','從此站延伸軌道','full')+group('世界規則')+Object.entries(rules).map(([k,v])=>'<label class="toggle">'+v+'<input type="checkbox" data-rule="'+k+'" '+(w.flags[k]?'checked':'')+'></label>').join('')+group('運行紀錄')+'<div id="log"></div>'
-}
-function modal(html){$('#modal').innerHTML=html;$('dialog').showModal()}
-function create(){
- modal('<h2>建立沙盒世界</h2>'+field('世界名稱','<input id="worldName" maxlength="32" value="'+(jp?'京都線':'環島鐵路')+' '+(Object.keys(localStorage).length+1)+'">')+field('起始資料',select('origin',['複製目前世界','空白路網','自訂世界']))+field('規則',select('preset',Object.keys(presets)))+btn('create','開始模擬','full primary'))
-}
-function enter(world){
- ++request;clear();w=world;jp=w.jp;live=false;rate=1;now=w.now
- trips=w.trips;setNet(w.net);region(jp);station=Object.keys(net.stops).find(belongs)||from
- refresh();openTab(5);timeline()
-}
-function timeBar(){
- return btn('pause',ico(rate?Pause:Play,16))+select('speed',[[1,'1×'],[5,'5×'],[10,'10×'],[60,'60×'],[360,'360×']],rate||1)+'<span id="simclock" class="mono"></span>'+(w?'<span style="flex:1" class="sub">沙盒 · '+esc(w.name)+'</span>'+btn('save','存檔'):'<input aria-label="時間" id="seek" type="range" min="0" max="86399" value="'+Math.floor(now)+'">'+btn('date',ico(TimerReset))+btn('reset','現在',live?'on':''))
-}
-function timeline(){
- $('#time').innerHTML=timeBar()
- $('#tools').innerHTML=[['2d','2D'],['3d','3D'],['rail','路網']].map(([id,s])=>btn('mode',s,mode===id?'on':'',id)).join('')+btn('minus',ico(Minus,16))+btn('plus',ico(Plus,16))+btn('home',ico(LocateFixed,17))
-}
-function refresh(){
- list=w?positions(w,route,core):trips.map(t=>locate(t,now,route,core)).filter(Boolean)
- view.show(list.filter(v=>matches(v)||v.t.id===selected),selected)
- if(selected&&!list.some(v=>v.t.id===selected))clear()
- telemetry()
- if($('#money')){
-  $('#money').innerHTML=card('<small>營運資金</small><div class="big accent">'+Math.floor(w.balance).toLocaleString()+'</div>'+stats(stat('乘客',w.count),stat('損益',w.income-w.cost)))
-  $('#log').innerHTML=w.log.map(s=>'<p>'+esc(s)+'</p>').join('')
- }
-}
-function seek(sec){
- if(w)return
- at+=(sec-now)*1000;now=sec;live=false;rate=1;timeline();load()
-}
-async function back(resetRegion=false){
- ++request;w=null;clear();pending=null;live=true;at=Date.now();rate=1
- setNet(original);if(resetRegion)region($('#region').value==='jp')
- ready=false;data=null;trips=[];list=[];tab=0;render();timeline();await load();render()
-}
-document.addEventListener('click',e=>{
- const button=e.target.closest('[data-act]')
- if(!button||!ready&&button.dataset.act!=='retry')return
- const {act,id}=button.dataset,c=w?.cars[selected]
- if(act==='tab')openTab(+id)
- if(act==='retry')load()
- if(act==='collapse')document.body.classList.add('collapsed')
- if(act==='live')back(!!w)
- if(act==='sandbox')w?openTab(5):create()
- if(act==='mode'){mode=id;view.stop();follow='';view.view(id);timeline()}
- if(act==='plus')view.map.zoomIn()
- if(act==='minus')view.map.zoomOut()
- if(act==='home')view.fly(net.stops[from].p,11.9)
- if(act==='pick')pick(id)
- if(act==='close')clear()
- if(act==='follow'){follow=id;view.show(list,selected,id)}
- if(act==='station'){station=id;openTab(2);view.fly(net.stops[id].p,15)}
- if(act==='locate')view.fly(net.stops[station].p,17,60)
- if(act==='start'){from=station;openTab(1)}
- if(act==='plan')plan()
- if(act==='swap'){[from,to]=[to,from];planHTML='';render()}
- if(act==='pause'){rate=rate?0:1;live=false;timeline();title()}
- if(act==='reset')back()
- if(act==='date')modal('<h2>選擇回放或推演時間</h2><p>使用當地時間。歷史動態取自本機已保存的快照，無快照時台鐵會用已快取的班表。</p><input type="datetime-local" id="when" value="'+new Date(at+(jp?9:8)*3600000).toISOString().slice(0,16)+'">'+btn('jump','前往','primary full'))
- if(act==='jump'){
-  const ms=Date.parse($('#when').value+(jp?'+09:00':'+08:00'))
-  if(Number.isFinite(ms)){at=ms;now=localTime(ms,jp);live=false;rate=1;$('dialog').close();timeline();load()}
- }
- if(act==='new')create()
- if(act==='create'){
-  const origin=$('#origin').value,copy=structuredClone(net)
-  if(origin==='自訂世界'){copy.edges={};copy.lines={};copy.stops={[from]:copy.stops[from]}}
-  const next=world($('#worldName').value||'未命名',copy,origin==='複製目前世界'?trips:[],now,jp,$('#preset').value,w?.model||data.model)
-  $('dialog').close();enter(next)
- }
- if(act==='save'&&w){
-  try{localStorage.setItem('rail:'+w.name,JSON.stringify(w));toast('已存入此瀏覽器');if(tab===5)render()}catch{toast('本機儲存空間不足')}
- }
- if(act==='read')enter(JSON.parse(localStorage.getItem($('#saveList').value)))
- if(!w)return
- if(act==='add')modal('<h2>加開列車</h2>'+field('起點',choose('a',station))+field('中途停靠（選填）',select('via',[['','直達'],...Object.keys(net.stops).filter(belongs).map(s=>[s,net.stops[s].name])],''))+field('終點',choose('b',to))+field('幾分鐘後發車','<input id="minutes" type="number" min="0" max="1440" value="0">')+btn('addRun','確認加開','primary full'))
- if(act==='addRun'){
-  const t=addTrip(w,[$('#a').value,$('#via').value,$('#b').value].filter(Boolean),w.now+clamp(+$('#minutes').value,0,1440)*60,route)
-  if(t){$('dialog').close();refresh();if(t.calls[0][1]===now)pick(t.id);else toast('已排入時刻表')}
- }
- if(act==='build')modal('<h2>從 '+name(station)+' 延伸</h2>'+field('新站名稱','<input id="newStation" maxlength="24" placeholder="請輸入站名">')+select('type',['地面','高架','隧道'])+btn('draw','在地圖上選擇新站位置','primary full'))
- if(act==='draw'&&$('#newStation').value){
-  pending={from:station,name:$('#newStation').value,type:$('#type').value};$('dialog').close();toast('點選地圖放置新站')
- }
- if(act==='closed'||act==='red'){w[act]=w[act].includes(station)?w[act].filter(s=>s!==station):w[act].concat(station);render()}
- if(c){
-  if(act==='manual'){c.manual=!c.manual;detail()}
-  if(act==='doors'){if(c.speed)return toast('請先停車');c.doors=!c.doors;detail()}
-  if(act==='hold')c.hold=w.now+180
-  if(act==='go'){c.hold=0;c.go=true;c.doors=false;detail()}
-  if(act==='remove'){w.trips=trips=trips.filter(t=>t.id!==selected);clear();refresh();render()}
- }
-})
-document.addEventListener('input',e=>{
- const {id,value}=e.target
- if(id==='query'){query=value;radarList();refresh()}
- if(id==='drive'){w.cars[selected].power=Math.max(0,+value);w.cars[selected].brake=Math.max(0,-value)}
-})
-document.addEventListener('change',e=>{
- const {value:v,id,dataset}=e.target
- if(id==='region')back(true)
- if(id==='speed'){rate=+v;live=false;timeline();title()}
- if(id==='seek')seek(+v)
- if(id==='sort')sort=v
- if(id==='from')from=v
- if(id==='to')to=v
- if(id==='walk')walk=+v
- if(id==='station'||id==='controlStation'){station=v;render();view.fly(net.stops[v].p,15)}
- if(id==='line'){line=v==='所有路線'?'':v;if(line)view.fly(net.stops[net.lines[line][0]].p,10);render()}
- if(id==='filter'){filter=v==='所有車種'?'':v;radarList()}
- if(w){
-  if(dataset.rule)w.flags[dataset.rule]=e.target.checked
-  if(id==='goal')w.goal=+v
-  if(id==='platform')w.platform[selected]=+v
-  if(id==='fare')w.fare=clamp(Math.round(+v),0,5000)
- }
-})
-async function init(){
- render();timeline()
- ;[original,core]=await Promise.all([fetch('/network.json').then(x=>x.json()),fetch('/rail.wasm').then(x=>x.arrayBuffer()).then(x=>WebAssembly.instantiate(x)).then(x=>x.instance.exports)])
- setNet(original);await load();timeline()
- view.map.on('moveend',()=>{if(!follow)radarList()})
- let last=performance.now(),carry=0,old=0
- setInterval(()=>{
-  const t=performance.now(),dt=Math.min(1,(t-last)/1000);last=t
-  if(!ready)return
-  if(w){
-   carry+=rate*dt
-   while(carry>=1){step(w,route,core);carry--}
-   now=w.now
-  }else{
-   at=live?Date.now():at+rate*dt*1000;now=localTime(at,jp)
-   if(old>86000&&now<100)load()
-   old=now
+function showTrip() {
+  if (!journey) return
+  const j = journey,
+    leg = j.legs[j.index],
+    next = j.legs[j.index + 1]
+  if (!leg) {
+    toast('已到達目的站')
+    stopJourney()
+    return
   }
-  $('#clock').textContent=hh(localTime(Date.now(),jp))
-  $('#simclock').textContent=hh(now)
-  if($('#seek')&&!$('#seek').matches(':active'))$('#seek').value=Math.floor(now)
-  refresh()
-  if(t-lastClock>6000){radarList();lastClock=t}
- },250)
- setInterval(()=>{if(live&&!w)load()},61000)
+  const t = trips.find((t) => t.id === leg.id)
+  const call = t?.calls.find(([s]) => s === leg.s)
+  if (call) leg.arr = call[1]
+  if (now >= leg.arr) {
+    j.index++
+    j.warn = false
+    showTrip()
+    return
+  }
+  const left = Math.ceil((leg.arr - now) / 60)
+  if (left <= 3 && !j.warn) {
+    j.warn = true
+    toast('即將抵達 ' + net.stops[leg.s].name + '，請準備下車')
+  }
+  const transfer = next && trips.find((t) => t.id === next.id)?.calls.find(([s]) => s === next.origin)
+  if (transfer) next.start = transfer[2]
+  let warning = ''
+  if (next && leg.arr + j.walk > next.start) {
+    const alt = plans(trips, leg.s, j.to, leg.arr + j.walk, route, core, j.walk)[0]
+    warning = alt ? '轉乘時間不足，建議改搭 ' + esc(alt.legs[0].id) + ' 次' : '轉乘時間不足，請重新規劃'
+  }
+  $('#journey').innerHTML =
+    '<div><b>' +
+    esc(leg.id) +
+    ' → ' +
+    name(leg.s) +
+    '</b>　' +
+    (now < leg.start ? hh(leg.start).slice(0, 5) + ' 開車' : '約 ' + left + ' 分後下車') +
+    (next ? ' · 轉 ' + esc(next.id) : '') +
+    '<p class="warn">' +
+    warning +
+    '</p></div>' +
+    btn('untrack', ico(X), 'plain')
 }
-init().catch(e=>{console.error(e);toast('載入失敗，請檢查資料服務')})
+const view = createMap((type, id) => {
+  if (type === 'train') pick(id)
+  if (type === 'station') {
+    station = id
+    openTab(2)
+    clear()
+  }
+  if (type === 'ground' && pending && w) {
+    const s = addTrack(w, pending.from, id, pending.name, pending.type)
+    if (s) {
+      setNet(w.net)
+      station = s
+      toast('新車站已加入路網')
+      openTab(2)
+    } else toast('請確認資金、站距與自由建設規則')
+    pending = null
+  }
+})
+function setNet(n) {
+  stopJourney()
+  net = n
+  route = geometry(n)
+  view.setNet(n)
+}
+function region(value) {
+  jp = value
+  $('#region').value = jp ? 'jp' : 'tw'
+  station = from = jp ? '0402' : '1000'
+  to = jp ? '0416' : '3300'
+  line = ''
+  filter = query = planHTML = ''
+  if (!net.stops[from]) from = Object.keys(net.stops).find(belongs)
+  if (!net.stops[to]) to = from
+  view.fly(net.stops[from].p, 11.9)
+}
+const belongs = (s) => s.startsWith('X') || isJapan(s) === jp
+const name = (s) => esc(net.stops[s]?.name || s)
+const lines = () => Object.keys(net.lines).filter((l) => belongs(net.lines[l][0]))
+function choose(k, v) {
+  return select(
+    k,
+    Object.keys(net.stops)
+      .filter(belongs)
+      .map((s) => [s, net.stops[s].name]),
+    v,
+  )
+}
+const badge = (t) => '<span class="badge" style="--c:' + color(t) + '">' + esc(t.kind) + '</span>'
+const delay = (t) => (t.delay > 0 ? '<small class="warn">晚 ' + t.delay + ' 分</small>' : '')
+const source = () =>
+  w
+    ? '沙盒模擬'
+    : !live
+      ? '歷史 / 推演'
+      : data?.snap?.rows
+        ? jp
+          ? 'JR 區間推估'
+          : 'TDX 校正'
+        : data?.snap?.prior
+          ? '模型推估'
+          : '班表推估'
+function clear() {
+  selected = follow = ''
+  view.stop()
+  $('#detail').innerHTML = ''
+}
+function pick(id, fly = true) {
+  selected = id
+  follow = ''
+  view.stop()
+  const v = list.find((x) => x.t.id === id)
+  if (!v) {
+    clear()
+    toast('此班次目前未行駛')
+    return
+  }
+  if (fly) view.fly(v.p, 15.3, 60)
+  detail()
+  radarList()
+}
+async function load() {
+  const key = ++request
+  try {
+    const res = await fetch('/api/rail?region=' + (jp ? 'jp' : 'tw') + '&at=' + Math.round(at))
+    const d = await res.json()
+    if (key !== request || w) return
+    if (!res.ok) throw Error(d.issue)
+    data = d
+    trips = buildTrips(data, jp, net, route, core)
+    now = localTime(at, jp)
+    ready = true
+    refresh()
+    if (tab === 1 && planHTML) plan()
+    else if (!tab && $('#query')) {
+      title()
+      radarList()
+    } else if (tab !== 1 || !$('#panel').children.length) render()
+    if (selected) detail()
+  } catch (e) {
+    if (key === request) {
+      toast('同步失敗 · ' + e.message)
+      if (!live || !data) {
+        trips = []
+        list = []
+        clear()
+        refresh()
+        ready = false
+      }
+      if (!ready)
+        $('#panel').innerHTML =
+          empty('此時間沒有可用資料') + btn('retry', '重新同步') + btn('reset', '回到現在')
+    }
+  }
+}
+function title() {
+  $('#title').innerHTML =
+    '<div class="between"><h1>' +
+    ['列車雷達', '乘車規劃', '車站看板', '路線動態', '學習與分析', '沙盒控制台', '資料中心'][tab] +
+    '</h1><span class="status">' +
+    source() +
+    '</span>' +
+    btn('collapse', ico(PanelLeftClose, 16), 'plain') +
+    '</div>'
+  $('#switch button:first-child').className = w ? '' : 'active'
+  $('#switch button:last-child').className = w ? 'active' : ''
+  document.body.classList.toggle('sandbox', !!w)
+  $('#region').disabled = !!w
+}
+function openTab(i) {
+  tab = i
+  document.body.classList.remove('collapsed')
+  if (innerWidth <= 850) clear()
+  render()
+}
+function render() {
+  title()
+  $('nav').innerHTML = tabs
+    .map(([s, i], j) => btn('tab', ico(i, 21) + s, j === tab ? 'active' : '', j))
+    .join('')
+  const el = $('#panel')
+  if (!ready) {
+    el.innerHTML = empty('正在同步鐵路資料…')
+    return
+  }
+  if (!tab) {
+    el.innerHTML =
+      '<input id="query" placeholder="搜尋車次、車站、車種" value="' +
+      esc(query) +
+      '">' +
+      row(
+        select('line', ['所有路線', ...lines()], line),
+        select('filter', ['所有車種', ...new Set(trips.map((t) => t.kind))], filter),
+      ) +
+      '<div id="radarList"></div>'
+    radarList()
+  }
+  if (tab === 1) {
+    el.innerHTML =
+      field('出發站', choose('from', from)) +
+      field('目的站', choose('to', to)) +
+      row(btn('swap', '交換起訖'), select('sort', ['最快抵達', '最少轉乘', '最低估價'], sort)) +
+      field(
+        '站內步行時間',
+        select(
+          'walk',
+          [
+            [120, '2 分鐘'],
+            [300, '5 分鐘'],
+            [600, '10 分鐘'],
+          ],
+          walk,
+        ),
+      ) +
+      btn('plan', ico(Search) + '搜尋班次', 'full primary') +
+      '<p>' +
+      (jp ? 'JR 西日本依當前區間推演，停靠與時間僅供模擬。' : '使用當前時間及當日班表，最多轉乘兩次。') +
+      ' 票價為距離試算，轉乘指標為時間餘裕估計。</p><div id="plans">' +
+      planHTML +
+      '</div>'
+  }
+  if (tab === 2) {
+    const board = []
+    for (const t of trips)
+      for (const [s, a, d] of t.calls) if (s === station && d >= now) board.push({ t, a, d })
+    el.innerHTML =
+      choose('station', station) +
+      row(btn('locate', ico(MapPin) + '定位'), btn('start', '由此出發')) +
+      group('到站 / 開車', name(station)) +
+      (board
+        .sort((a, b) => a.d - b.d)
+        .slice(0, 30)
+        .map(({ t, a, d }) =>
+          card(
+            '<div class="between">' +
+              badge(t) +
+              ' <b>' +
+              esc(t.id) +
+              '</b> → ' +
+              name(t.calls.at(-1)[0]) +
+              delay(t) +
+              '</div><p class="mono">' +
+              hh(a) +
+              ' / ' +
+              hh(d) +
+              (w ? ' · ' + (w.platform[t.id] || 1) + ' 月台' : '') +
+              '</p>',
+          ),
+        )
+        .join('') || empty('今日已無已知班次'))
+  }
+  if (tab === 3) {
+    const path = net.lines[line || lines()[0]] || []
+    el.innerHTML =
+      select('line', lines(), line) +
+      group('沿線車站', path.length + ' 站') +
+      path
+        .map((s) =>
+          btn(
+            'station',
+            '<span>' +
+              name(s) +
+              '</span><small>' +
+              list.filter((v) => v.a === s).length +
+              ' 班駛往下一站</small>',
+            'full between',
+            s,
+          ),
+        )
+        .join('')
+  }
+  if (tab === 4) {
+    const m = w ? w.model : data.model
+    el.innerHTML =
+      riskCard() +
+      card(
+        stats(stat('模型版本', 'v' + m.version), stat('觀測樣本', m.samples)) +
+          group('平均絕對誤差', m.tests ? m.mae.toFixed(1) + ' 秒' : '等待重複觀測') +
+          '<p>依車種與站間區段學習行駛秒數。候選估計在下一次觀測誤差較低時才採用。</p>',
+      ) +
+      card(
+        stats(stat('運行中', list.length), stat('有延誤紀錄', list.filter((v) => v.t.delay > 0).length)),
+      ) +
+      group('推估受前車影響', list.filter((v) => v.t.constraint).length + ' 班') +
+      group('已學習區間', Object.keys(m.sections).length + ' 組') +
+      (Object.entries(m.sections)
+        .sort((a, b) => b[1].n - a[1].n)
+        .slice(0, 60)
+        .map(([k, s]) => {
+          const [kind, p] = k.split(':'),
+            [a, b] = p.split('-')
+          return card(
+            name(a) +
+              ' → ' +
+              name(b) +
+              ' · ' +
+              esc(kind) +
+              '<p>' +
+              s.n +
+              ' 筆 · ' +
+              s.value +
+              ' 秒 · 舊版 ' +
+              (s.history.join(' / ') || '—') +
+              '</p>',
+          )
+        })
+        .join('') || empty('持續收集站間觀測中'))
+  }
+  if (tab === 5) el.innerHTML = controls()
+  if (tab === 6)
+    el.innerHTML =
+      riskCard() +
+      card(
+        '<h3>' +
+          (jp ? 'JR 西日本 · 關西四線' : '國營臺灣鐵路') +
+          '</h3>' +
+          group('班次資料', trips.length + ' 筆') +
+          group('資料日期', esc(data.day)) +
+          group(
+            '動態來源',
+            esc(
+              data.snap?.issue ||
+                (data.snap?.at ? new Date(data.snap.at).toLocaleTimeString() : '無歷史快照'),
+            ),
+          ) +
+          '<p>台鐵 ODS 每日班表 · TDX 即時動態<br>TDX 依風險自動校正<br>JR 西日本列車走行位置 · 每分鐘更新<br>地圖與路網 © OpenStreetMap 貢獻者</p>',
+      ) +
+      card(
+        '<h3>位置精度</h3><p>列車沿近似軌跡推算。模型、股道與月台為示意。JR 區間內位置與延伸班次為模擬，不能作為搭乘依據。</p>',
+      ) +
+      (w ? '' : btn('retry', '立即讀取', 'full'))
+}
+function matches(v) {
+  const t = v.t,
+    q = query.trim().toLowerCase().replaceAll('台', '臺')
+  return (
+    (!filter || t.kind === filter) &&
+    (!line || net.lines[line]?.includes(v.a) || net.lines[line]?.includes(v.b)) &&
+    (!q ||
+      t.id.toLowerCase().includes(q) ||
+      t.kind.includes(q) ||
+      t.calls.some(([s]) => net.stops[s].name.includes(q)))
+  )
+}
+function radarList() {
+  const el = $('#radarList')
+  if (!el) return
+  const center = view.map.getCenter().toArray()
+  const items = list.filter(matches).sort((a, b) => distance(a.p, center) - distance(b.p, center))
+  el.innerHTML =
+    group('運行中列車', items.length + ' 班 · 依距離排序') +
+    (items
+      .map(({ t, a, b, speed }) =>
+        btn(
+          'pick',
+          '<div class="between"><span>' +
+            badge(t) +
+            '　<b>' +
+            esc(t.id) +
+            '</b></span>' +
+            delay(t) +
+            '<small>' +
+            Math.round(speed * 3.6) +
+            ' km/h</small></div><p>' +
+            name(a) +
+            ico(ArrowRight, 14) +
+            name(b) +
+            '</p>',
+          'trip' + (t.id === selected ? ' active' : ''),
+          t.id,
+        ),
+      )
+      .join('') || empty('目前沒有符合條件的列車'))
+}
+function plan() {
+  const results = plans(trips, from, to, now, route, core, walk)
+  if (sort === '最少轉乘') results.sort((a, b) => a.legs.length - b.legs.length)
+  if (sort === '最低估價') results.sort((a, b) => a.price - b.price)
+  options = results.slice(0, 10)
+  planHTML =
+    options
+      .map((r, index) =>
+        card(
+          '<div class="between"><b>' +
+            hh(r.arrival).slice(0, 5) +
+            ' 抵達</b><small>' +
+            (jp ? '票價待查' : '約 NT$' + r.price) +
+            '</small></div>' +
+            r.legs
+              .map(
+                (l) =>
+                  '<div class="path">' +
+                  esc(l.kind) +
+                  ' ' +
+                  esc(l.id) +
+                  '<p>' +
+                  hh(l.start).slice(0, 5) +
+                  ' ' +
+                  name(l.origin) +
+                  ' → ' +
+                  name(l.s) +
+                  '</p>' +
+                  (l.chance < 100 ? '<small class="warn">轉乘餘裕 ' + l.chance + ' / 100</small>' : '') +
+                  '</div>',
+              )
+              .join('') +
+            btn('track', '地圖與到站提醒', 'full', index),
+        ),
+      )
+      .join('') || empty('此時間無可用班次')
+  $('#plans').innerHTML = planHTML
+}
+function detail() {
+  const v = list.find((v) => v.t.id === selected)
+  if (!v) {
+    clear()
+    return
+  }
+  const { t, a, b } = v,
+    c = w?.cars[t.id]
+  $('#detail').dataset.segment = v.a + '-' + v.b
+  $('#detail').innerHTML =
+    '<div class="between"><h2>' +
+    badge(t) +
+    '　' +
+    esc(t.id) +
+    '</h2>' +
+    delay(t) +
+    btn('close', ico(X), 'plain') +
+    '</div><div class="between">' +
+    name(a) +
+    ico(ArrowRight) +
+    name(b) +
+    '</div><div id="telemetry"></div>' +
+    row(
+      btn('follow', '追蹤', '', 'follow'),
+      btn('follow', '車頭', '', 'cab'),
+      btn('follow', '車窗', '', 'window'),
+      btn('follow', '自由', '', ''),
+    ) +
+    '<p>' +
+    (w || jp || t.observed ? source() : data?.snap?.prior ? '模型推估' : '班表推估') +
+    ' · ' +
+    t.cars +
+    ' 節示意編組' +
+    (t.observed ? ' · 觀測 ' + name(t.observed) : '') +
+    (t.prediction
+      ? '<br>推測下一個回報站 ' +
+        name(t.prediction.station) +
+        ' · ' +
+        t.prediction.confidence +
+        '%（' +
+        t.prediction.n +
+        ' 筆）'
+      : '') +
+    (t.constraint
+      ? ' · 前車 ' + esc(t.constraint.leader) + ' 影響約 ' + Math.ceil(t.constraint.seconds / 60) + ' 分'
+      : '') +
+    '</p>' +
+    (c
+      ? '<hr>' +
+        row(btn('manual', c.manual ? '自動駕駛' : '手動駕駛'), btn('doors', c.doors ? '關門' : '開門')) +
+        (c.manual
+          ? field(
+              '動力 / 煞車',
+              '<input class="full" id="drive" type="range" min="-15" max="10" value="' +
+                (c.power - c.brake) +
+                '">',
+            )
+          : '') +
+        row(btn('go', '放行'), btn('hold', '延遲 3 分'), btn('remove', '移除')) +
+        btn('repair', '維修列車', 'full') +
+        field('指定月台', select('platform', [1, 2, 3, 4], w.platform[t.id] || 1))
+      : '')
+  telemetry()
+}
+function telemetry() {
+  const v = list.find((x) => x.t.id === selected)
+  if (!v || !$('#telemetry')) return
+  if ($('#detail').dataset.segment !== v.a + '-' + v.b) {
+    detail()
+    return
+  }
+  $('#telemetry').innerHTML =
+    stats(
+      stat('推估 km/h', Math.round(v.speed * 3.6)),
+      stat('預定到站', hh(v.t.calls[v.i + 1][1]).slice(0, 5)),
+    ) +
+    (w
+      ? '<small>載客 ' +
+        w.cars[selected].people +
+        ' 人 · 受損 ' +
+        Math.floor(w.cars[selected].wear) +
+        '%</small>'
+      : '')
+}
+function controls() {
+  const saves = Object.keys(localStorage).filter((k) => k.startsWith('rail:'))
+  const menu =
+    row(btn('new', '建立世界', 'primary'), btn('live', '回真實世界')) +
+    (saves.length
+      ? row(
+          select(
+            'saveList',
+            saves.map((s) => [s, s.slice(5)]),
+          ),
+          btn('read', '載入'),
+        )
+      : '')
+  if (!w)
+    return (
+      menu +
+      card(
+        '<h3>從這一刻開始</h3><p>複製目前路網和班次，獨立駕駛、調度或經營。可先選擇歷史時間，再從該時刻建立世界。</p>',
+      )
+    )
+  return (
+    menu +
+    group(esc(w.name), esc(w.preset)) +
+    '<div id="money"></div>' +
+    row(btn('save', '儲存世界'), btn('add', '加開列車')) +
+    field(
+      '調度優先目標',
+      select(
+        'goal',
+        [
+          [0, '降低誤點'],
+          [1, '增加通行量'],
+          [2, '減少等待'],
+          [3, '轉乘銜接'],
+          [4, '節能'],
+        ],
+        w.goal,
+      ),
+    ) +
+    field('票價', '<input id="fare" type="number" min="0" max="5000" value="' + w.fare + '">') +
+    group('車站調度') +
+    choose('controlStation', station) +
+    row(
+      btn('red', w.red.includes(station) ? '開放號誌' : '紅燈'),
+      btn('closed', w.closed.includes(station) ? '重開車站' : '封站'),
+    ) +
+    btn('build', '從此站延伸軌道', 'full') +
+    group('世界規則') +
+    Object.entries(rules)
+      .map(
+        ([k, v]) =>
+          '<label class="toggle">' +
+          v +
+          '<input type="checkbox" data-rule="' +
+          k +
+          '" ' +
+          (w.flags[k] ? 'checked' : '') +
+          '></label>',
+      )
+      .join('') +
+    group('運行紀錄') +
+    '<div id="log"></div>'
+  )
+}
+function modal(html) {
+  $('#modal').innerHTML = html
+  $('dialog').showModal()
+}
+function create() {
+  modal(
+    '<h2>建立沙盒世界</h2>' +
+      field(
+        '世界名稱',
+        '<input id="worldName" maxlength="32" value="' +
+          (jp ? '京都線' : '環島鐵路') +
+          ' ' +
+          (Object.keys(localStorage).length + 1) +
+          '">',
+      ) +
+      field('起始資料', select('origin', ['複製目前世界', '空白路網', '自訂世界'])) +
+      field('規則', select('preset', Object.keys(presets))) +
+      btn('create', '開始模擬', 'full primary'),
+  )
+}
+function enter(world) {
+  ++request
+  clear()
+  w = world
+  jp = w.jp
+  live = false
+  rate = 1
+  now = w.now
+  trips = w.trips
+  setNet(w.net)
+  region(jp)
+  station = from
+  refresh()
+  openTab(5)
+  timeline()
+}
+function timeBar() {
+  return (
+    btn('pause', ico(rate ? Pause : Play, 16)) +
+    select(
+      'speed',
+      [
+        [1, '1×'],
+        [5, '5×'],
+        [10, '10×'],
+        [60, '60×'],
+        [360, '360×'],
+      ],
+      rate || 1,
+    ) +
+    '<span id="simclock" class="mono"></span>' +
+    (w
+      ? '<span style="flex:1" class="sub">沙盒 · ' + esc(w.name) + '</span>' + btn('save', '存檔')
+      : '<input aria-label="時間" id="seek" type="range" min="0" max="86399" value="' +
+        Math.floor(now) +
+        '">' +
+        btn('date', ico(TimerReset)) +
+        btn('reset', '現在', live ? 'on' : ''))
+  )
+}
+function timeline() {
+  $('#time').innerHTML = timeBar()
+  $('#tools').innerHTML =
+    [
+      ['2d', '2D'],
+      ['3d', '3D'],
+      ['rail', '路網'],
+    ]
+      .map(([id, s]) => btn('mode', s, mode === id ? 'on' : '', id))
+      .join('') +
+    btn('minus', ico(Minus, 16)) +
+    btn('plus', ico(Plus, 16)) +
+    btn('home', ico(LocateFixed, 17))
+}
+function refresh() {
+  view.lighting((now / 3600) % 24, w?.flags.weather)
+  list = w ? positions(w, route, core) : trips.map((t) => locate(t, now, route, core)).filter(Boolean)
+  view.show(
+    list.filter((v) => matches(v) || v.t.id === selected),
+    selected,
+  )
+  if (selected && !list.some((v) => v.t.id === selected)) clear()
+  telemetry()
+  if ($('#money')) {
+    $('#money').innerHTML = card(
+      '<small>營運資金</small><div class="big accent">' +
+        Math.floor(w.balance).toLocaleString() +
+        '</div>' +
+        stats(stat('乘客', w.count), stat('損益', w.income - w.cost)),
+    )
+    $('#log').innerHTML = w.log.map((s) => '<p>' + esc(s) + '</p>').join('')
+  }
+}
+function seek(sec) {
+  stopJourney()
+  if (w) return
+  at += (sec - now) * 1000
+  now = sec
+  live = false
+  rate = 1
+  timeline()
+  load()
+}
+async function back(resetRegion = false) {
+  ++request
+  w = null
+  clear()
+  pending = null
+  live = true
+  at = Date.now()
+  rate = 1
+  setNet(original)
+  if (resetRegion) region($('#region').value === 'jp')
+  ready = false
+  data = null
+  trips = []
+  list = []
+  tab = 0
+  render()
+  timeline()
+  await load()
+  render()
+}
+document.addEventListener('click', (e) => {
+  const button = e.target.closest('[data-act]')
+  if (!button || (!ready && !['retry', 'reset', 'live'].includes(button.dataset.act))) return
+  const { act, id } = button.dataset,
+    c = w?.cars[selected]
+  if (act === 'tab') openTab(+id)
+  if (act === 'retry') load()
+  if (act === 'collapse') document.body.classList.add('collapsed')
+  if (act === 'live') back(!!w)
+  if (act === 'sandbox') w ? openTab(5) : create()
+  if (act === 'mode') {
+    mode = id
+    view.stop()
+    follow = ''
+    view.view(id)
+    timeline()
+  }
+  if (act === 'plus') view.map.zoomIn()
+  if (act === 'minus') view.map.zoomOut()
+  if (act === 'home') view.fly(net.stops[from].p, 11.9)
+  if (act === 'pick') pick(id)
+  if (act === 'close') clear()
+  if (act === 'follow') {
+    follow = id
+    mode = '3d'
+    timeline()
+    view.show(list, selected, id)
+  }
+  if (act === 'station') {
+    station = id
+    openTab(2)
+    view.fly(net.stops[id].p, 15)
+  }
+  if (act === 'locate') {
+    view.fly(net.stops[station].p, 17, 60)
+    if (innerWidth <= 850) document.body.classList.add('collapsed')
+  }
+  if (act === 'start') {
+    from = station
+    openTab(1)
+  }
+  if (act === 'plan') plan()
+  if (act === 'track') trackPlan(+id)
+  if (act === 'untrack') stopJourney()
+  if (act === 'swap') {
+    ;[from, to] = [to, from]
+    planHTML = ''
+    render()
+  }
+  if (act === 'pause') {
+    rate = rate ? 0 : 1
+    live = false
+    timeline()
+    title()
+  }
+  if (act === 'reset') back()
+  if (act === 'date')
+    modal(
+      '<h2>選擇回放或推演時間</h2><p>使用當地時間。歷史動態取自本機已保存的快照，無快照時台鐵會用已快取的班表。</p><input type="datetime-local" id="when" value="' +
+        new Date(at + (jp ? 9 : 8) * 3600000).toISOString().slice(0, 16) +
+        '">' +
+        btn('jump', '前往', 'primary full'),
+    )
+  if (act === 'jump') {
+    const ms = Date.parse($('#when').value + (jp ? '+09:00' : '+08:00'))
+    if (Number.isFinite(ms)) {
+      at = ms
+      now = localTime(ms, jp)
+      live = false
+      rate = 1
+      $('dialog').close()
+      timeline()
+      load()
+    }
+  }
+  if (act === 'new') create()
+  if (act === 'create') {
+    const origin = $('#origin').value,
+      copy = structuredClone(net)
+    if (origin === '自訂世界') {
+      copy.edges = {}
+      copy.lines = {}
+      copy.stops = { [from]: copy.stops[from] }
+      copy.structures = {}
+    }
+    const next = world(
+      $('#worldName').value || '未命名',
+      copy,
+      origin === '複製目前世界' ? trips : [],
+      now,
+      jp,
+      $('#preset').value,
+      w?.model || data.model,
+    )
+    $('dialog').close()
+    enter(next)
+  }
+  if (act === 'save' && w) {
+    try {
+      localStorage.setItem('rail:' + w.name, JSON.stringify(w))
+      toast('已存入此瀏覽器')
+      if (tab === 5) render()
+    } catch {
+      toast('本機儲存空間不足')
+    }
+  }
+  if (act === 'read') enter(JSON.parse(localStorage.getItem($('#saveList').value)))
+  if (!w) return
+  if (act === 'add')
+    modal(
+      '<h2>加開列車</h2>' +
+        field('起點', choose('a', station)) +
+        field(
+          '中途停靠（選填）',
+          select(
+            'via',
+            [
+              ['', '直達'],
+              ...Object.keys(net.stops)
+                .filter(belongs)
+                .map((s) => [s, net.stops[s].name]),
+            ],
+            '',
+          ),
+        ) +
+        field('終點', choose('b', to)) +
+        field('幾分鐘後發車', '<input id="minutes" type="number" min="0" max="1440" value="0">') +
+        btn('addRun', '確認加開', 'primary full'),
+    )
+  if (act === 'addRun') {
+    const t = addTrip(
+      w,
+      [$('#a').value, $('#via').value, $('#b').value].filter(Boolean),
+      w.now + clamp(+$('#minutes').value, 0, 1440) * 60,
+      route,
+    )
+    if (t) {
+      $('dialog').close()
+      refresh()
+      if (t.calls[0][1] === now) pick(t.id)
+      else toast('已排入時刻表')
+    }
+  }
+  if (act === 'build')
+    modal(
+      '<h2>從 ' +
+        name(station) +
+        ' 延伸</h2>' +
+        field('新站名稱', '<input id="newStation" maxlength="24" placeholder="請輸入站名">') +
+        select('type', ['地面', '高架', '隧道']) +
+        btn('draw', '在地圖上選擇新站位置', 'primary full'),
+    )
+  if (act === 'draw' && $('#newStation').value) {
+    pending = { from: station, name: $('#newStation').value, type: $('#type').value }
+    $('dialog').close()
+    toast('點選地圖放置新站')
+  }
+  if (act === 'closed' || act === 'red') {
+    w[act] = w[act].includes(station) ? w[act].filter((s) => s !== station) : w[act].concat(station)
+    render()
+  }
+  if (c) {
+    if (act === 'repair') {
+      const cost = Math.round(c.wear * 100)
+      c.wear = 0
+      w.cost += cost
+      w.balance -= cost
+      toast('維修完成 · ' + cost)
+    }
+    if (act === 'manual') {
+      c.manual = !c.manual
+      detail()
+    }
+    if (act === 'doors') {
+      if (c.speed) return toast('請先停車')
+      c.doors = !c.doors
+      detail()
+    }
+    if (act === 'hold') c.hold = w.now + 180
+    if (act === 'go') {
+      c.hold = 0
+      c.go = true
+      c.doors = false
+      detail()
+    }
+    if (act === 'remove') {
+      w.trips = trips = trips.filter((t) => t.id !== selected)
+      clear()
+      refresh()
+      render()
+    }
+  }
+})
+document.addEventListener('input', (e) => {
+  const { id, value } = e.target
+  if (id === 'query') {
+    query = value
+    radarList()
+    refresh()
+  }
+  if (id === 'drive') {
+    w.cars[selected].power = Math.max(0, +value)
+    w.cars[selected].brake = Math.max(0, -value)
+  }
+})
+document.addEventListener('change', (e) => {
+  const { value: v, id, dataset } = e.target
+  if (id === 'region') back(true)
+  if (id === 'speed') {
+    rate = +v
+    live = false
+    timeline()
+    title()
+  }
+  if (id === 'seek') seek(+v)
+  if (id === 'sort') sort = v
+  if (id === 'from') from = v
+  if (id === 'to') to = v
+  if (id === 'walk') walk = +v
+  if (id === 'station' || id === 'controlStation') {
+    station = v
+    render()
+    view.fly(net.stops[v].p, 15)
+  }
+  if (id === 'line') {
+    line = v === '所有路線' ? '' : v
+    if (line) view.fly(net.stops[net.lines[line][0]].p, 10)
+    render()
+  }
+  if (id === 'filter') {
+    filter = v === '所有車種' ? '' : v
+    radarList()
+  }
+  if (w) {
+    if (dataset.rule) w.flags[dataset.rule] = e.target.checked
+    if (id === 'goal') w.goal = +v
+    if (id === 'platform') w.platform[selected] = +v
+    if (id === 'fare') w.fare = clamp(Math.round(+v), 0, 5000)
+  }
+})
+async function init() {
+  render()
+  timeline()
+  ;[original, core] = await Promise.all([
+    fetch('/network.json').then((x) => x.json()),
+    fetch('/rail.wasm')
+      .then((x) => x.arrayBuffer())
+      .then((x) => WebAssembly.instantiate(x))
+      .then((x) => x.instance.exports),
+  ])
+  setNet(original)
+  await load()
+  timeline()
+  view.map.on('moveend', () => {
+    if (!follow) radarList()
+  })
+  let last = performance.now(),
+    carry = 0,
+    old = 0
+  setInterval(() => {
+    const t = performance.now(),
+      dt = Math.min(1, (t - last) / 1000)
+    last = t
+    if (!ready) return
+    if (w) {
+      carry += rate * dt
+      while (carry >= 1) {
+        step(w, route, core)
+        carry--
+      }
+      now = w.now
+    } else {
+      at = live ? Date.now() : at + rate * dt * 1000
+      now = localTime(at, jp)
+      if (old > 86000 && now < 100) load()
+      else if (!live && rate && at < Date.now() - 90000 && Math.floor(now / 60) !== Math.floor(old / 60))
+        load()
+      old = now
+    }
+    $('#clock').textContent = hh(localTime(Date.now(), jp))
+    $('#simclock').textContent = hh(now)
+    if ($('#seek') && !$('#seek').matches(':active')) $('#seek').value = Math.floor(now)
+    refresh()
+    if (t - lastClock > 6000) {
+      showTrip()
+      radarList()
+      lastClock = t
+    }
+  }, 125)
+  setInterval(() => {
+    if (live && !w) load()
+  }, 61000)
+}
+init().catch((e) => {
+  console.error(e)
+  toast('載入失敗，請檢查資料服務')
+})
 
-function riskCard(){
- const r=data.risk
- if(!r||jp||w)return ''
- const time=data.calibrated?hh(localTime(data.calibrated,false)):'無紀錄'
- return card('<h3>自動校正 · TDX</h3>'+stats(stat('偏移風險',Math.round(r.risk*100)+'%'),stat('今日請求',r.used+' / 48'))+group('最近觀測',time)+group('校正門檻','55%')+'<p>'+(r.initial?'樣本不足，使用初步估計。':'同類時段 '+r.n+' 次比較，'+r.miss+' 次偏差超過兩分鐘。')+'風險評分結合資料年齡、延誤變化與歷史偏差，並非 GPS 定位精度。</p>'+(r.unavailable?'<small class="warn">暫時無法使用官方校正</small>':''))
+function riskCard() {
+  const r = data.risk
+  if (!r || jp || w) return ''
+  const time = data.calibrated ? hh(localTime(data.calibrated, false)) : '無紀錄'
+  return card(
+    '<h3>自動校正 · TDX</h3>' +
+      stats(stat('偏移風險', Math.round(r.risk * 100) + '%'), stat('自動請求', r.used + ' / 48')) +
+      group('最近觀測', time) +
+      group('校正門檻', '55%') +
+      '<p>' +
+      (r.initial
+        ? '樣本不足，使用初步估計。'
+        : '同類時段 ' + r.n + ' 次比較，' + r.miss + ' 次偏差超過兩分鐘。') +
+      '風險評分結合資料年齡、延誤變化與歷史偏差，並非 GPS 定位精度。</p>' +
+      (r.unavailable ? '<small class="warn">暫時無法使用官方校正</small>' : ''),
+  )
 }

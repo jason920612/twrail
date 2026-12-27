@@ -1,0 +1,49 @@
+# TWRAIL
+
+[繁體中文](#啟動) · Taiwan and Kansai train radar, route planner and simulation sandbox
+
+用 [Codelang](https://github.com/jason920612/codelang) 計算列車運動、區間學習、偏移風險、轉乘餘裕和模擬營運。瀏覽器以 MapLibre 和 Three.js 繪圖，Node.js 在本機取得資料、快取班表及管理校正。這是可執行的開發版，提供推估和情境模擬。實際搭乘請以營運公司公告為準。
+
+## 啟動
+
+安裝 Node.js 24 後，Windows 雙擊「啟動TWRAIL.cmd」。其他平台在專案根目錄執行以下指令。
+
+```sh
+npm ci
+npm start
+```
+
+在瀏覽器打開 <http://127.0.0.1:5173>。要使用完整功能，請保持本機服務運作。地圖與班表需要網路連線。請勿直接將開發伺服器對外開放。GitHub 倉庫提供原始碼，純靜態託管無法執行資料服務。
+
+- **列車雷達**　選台灣或日本，按車次或車站搜尋。點選列車後選「追蹤」觀看 3D 編組，選「車頭」或「車窗」切換鏡頭。拖動地圖可解除跟隨。
+- **乘車**　依當前世界時間查詢，最多轉乘兩次。候選方案可按抵達時間、轉乘次數或距離估價排序。選「地圖與到站提醒」可在頁面開啟時追蹤行程。估價與轉乘分數僅供模擬。
+- **時間軸**　拖動時間或使用日期按鈕回看本機已有的資料。台鐵可載入 ODS 提供的其他日期。歷史快照只涵蓋服務運行期間，無觀測時以可用班表推算。日本的未來停靠順序是根據目前區間延伸的模擬。
+- **沙盒**　可複製目前或歷史畫面、保留空路網，或從一站自訂建設。由控制台加開班車、封站、設號誌、管理 AI 公司、資金與維護規則。選取列車可設定動力、煞車、車門、月台及停留時間。停用自動調度時，請手動放行。存檔依世界名稱放在瀏覽器 localStorage，同名會覆寫。離開前請儲存。
+- **分析與資料**　檢視樣本、區間行駛時間、候選模型表現、已知延誤與最近校正。實際測量和沙盒觀測各自更新，沙盒不寫回真實模型。
+
+## TDX 與用量
+
+沒有 TDX 也能使用台鐵班表、JR 動態與沙盒。Windows 使用 PowerShell 7 執行「設定TDX.cmd」，依序輸入 Client ID 與 Client Secret。兩者以 SecureString 和 Export-Clixml 儲存到專案外的 %LOCALAPPDATA%\TWRAIL\tdx.xml。只在同一 Windows 帳戶及電腦上使用。再次執行可以更新。勿把此檔案、金鑰或權杖公開。也支援在伺服器程序設定 TDX_CLIENT_ID 與 TDX_CLIENT_SECRET，請勿使用 VITE_ 前綴。
+
+服務每 61 秒**本機評估**偏移風險。開分頁、拖曳時間、重整畫面都不直接觸發 TDX。班表與最新延誤估計是兩個獨立來源。
+
+1. 找出班表中正在運行的列車。完全沒有觀測時，以一次全台校正建立基準。
+2. 依資料年齡、歷史區間誤差、嚴重誤點比例和最近一次校正的偏差估算風險。每次校正按相同車次比對新回報與先前推估，記錄誤差超過兩分鐘的比例。依年齡及波動分組，以 Codelang 的 drift 更新平滑後的估計，並保留隨資料老化增加的風險下限。
+3. 預設門檻為 55%，兩次自動請求至少間隔 5 分鐘，每台伺服器每天最多 48 次嘗試，依台灣日期計算。HTTP 429 會延長等待時間。這些是應用程式的保守設定，請以 [TDX 會員方案](https://tdx.transportdata.tw/pricing) 確認實際額度。用量計數不涵蓋其他程式、授權請求或同一金鑰的其他部署。
+4. 超過五分鐘後，舊延誤逐漸衰減。初始風險門檻與衰減係數是工程假設，未完成長期機率校準。風險分數衡量延誤估值的偏移，無法換算成 GPS 距離。
+5. 區間模型依車種和起訖站記錄觀測秒數。新的加權估計需在下一筆獨立觀測優於舊值才會採用。保存最近十個舊值。模型及快照放在 local/，由使用者管理保留期限。
+
+## 覆蓋與資料限制
+
+- [台鐵 ODS 每日班表](https://ods.railway.gov.tw/tra-ods-web/ods/download/dataResource/railway_schedule/JSON/list)、[站點](https://ods.railway.gov.tw/tra-ods-web/ods/download/dataResource/0518b833e8964d53bfea3f7691aea0ee) 和 [TDX 列車動態](https://data.gov.tw/dataset/161161)。收入台鐵主要幹線及部分支線。公開班表每日快取，TDX 用於校正延誤。未涵蓋台灣高鐵及各地捷運。
+- [JR 西日本列車走行位置](https://www.train-guide.westjr.co.jp/) 涵蓋 JR 京都線、大阪環狀線、嵯峨野線、奈良線京都至木津段。每 61 秒更新。資料可用性取決於營運方，未取得日本全國時刻表。區間中點、後續停靠、車種、編組與車站中心可能存在誤差。跨線重複車次會合併。此示範不附第三方即時資料，重新部署或再利用前請確認來源條款。
+- 路網以 [OpenFreeMap](https://openfreemap.org/) 的 OpenStreetMap 鐵路向量資料與站點近似連接。路網資料 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)，依 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) 提供。缺少連線時用直線補足。不能據此判定實際股道、列車編組、號誌或月台。3D 使用程序化車廂、建築及簡化鐵道，不含實車精密模型或真實駕駛室。
+- 沙盒採秒級簡化物理、區間占用、月台預約及乘客群組需求估計。調度優先分數與 AI 公司定時發車用於情境比較，未作正式聯鎖或營運最佳化驗證。
+
+## 開發與重建
+
+已包含 public/rail.wasm 和 public/network.json。使用 npm test 驗證核心模型、校正條件、路徑與沙盒隔離。使用 npm run build 產生前端封裝，npm run preview 可啟動帶有本機資料服務的預覽。
+
+修改 core/rail.cl 後，以 CLC 指向支援 emit-module 的 Codelang clc 可執行檔，以 CLANG 指向包含 wasm-ld 的 LLVM clang。執行 npm run core，先由 Codelang 嚴格驗證，將每個入口輸出成 C 模組，再由 Clang 編譯到 wasm32。建置用的暫存檔均在 local/。開發使用 Codelang 儲存庫版本 c6072806b5e7b91a1ec4940c1c6c6106f968e7f5。執行 npm run network 可以重建站間路徑，需要網路連線。
+
+資料註記：吉富站概略座標參照 [日本の駅DB](https://www.st-station-japan.com/station/005719/)。顯示站點校正至鄰近鐵軌頂點。列車接近相鄰站時，依相同區間的前車估算額外等待，已有直接回報的車次優先。JR 各路線依行駛方向及車種統計下一個回報站，至少三次觀測後顯示歷史比例。稀疏回報可能跳過中間停站。

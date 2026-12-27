@@ -1,12 +1,15 @@
 {
   "name": "twrail",
   "version": "1.0.0",
-  "description": "",
+  "description": "Taiwan and Kansai train radar, route planner and simulation sandbox powered by Codelang",
   "scripts": {
     "test": "node --test",
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
-    "core": "node scripts/core.mjs"
+    "core": "node scripts/core.mjs",
+    "start": "node scripts/start.mjs",
+    "preview": "vite preview --host 127.0.0.1",
+    "network": "node scripts/network.mjs"
   },
   "repository": {
     "type": "git",
@@ -28,6 +31,8 @@
     "@mapbox/vector-tile": "^2.0.5",
     "pbf": "^4.0.2",
     "playwright-core": "^1.66.1",
+    "prettier": "^3.10.3",
     "vite": "^8.4.6"
-  }
+  },
+  "private": true
 }

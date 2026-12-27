@@ -1,103 +1,216 @@
-import {clamp,locate,pose,distance} from './engine.js'
-import {fresh,observe} from './model.js'
-export const rules={physics:'列車物理',signals:'號誌限制',demand:'乘客需求',ai:'自動調度',rival:'AI 公司',weather:'雨天減速',events:'隨機事件',funds:'有限資金',wear:'維修與老化',build:'自由建設'}
-export const presets={'自由創造':'physics signals ai demand build','真實模擬':'physics signals demand ai events wear','鐵路經營':'physics signals demand ai rival events funds wear build','駕駛體驗':'physics signals demand ai','調度中心':'physics signals demand events','AI 實驗室':'physics signals demand ai rival events build'}
-export function world(name,net,trips,now,jp,preset,model=fresh()){
- const w={name,net:structuredClone(net),trips:structuredClone(trips),now:Math.floor(now),jp,preset,flags:{},balance:10000000,income:0,cost:0,count:0,fare:50,closed:[],red:[],cars:{},goal:0,model:structuredClone(model),log:[],nextAI:now+10,stats:{},platform:{}}
- w.model.last={}
- for(const key in rules)w.flags[key]=presets[preset].split(' ').includes(key)
- return w
+import { isJapan } from './japan.js'
+import { clamp, locate, pose, distance } from './engine.js'
+import { fresh, observe } from './model.js'
+export const rules = {
+  physics: '列車物理',
+  signals: '號誌限制',
+  demand: '乘客需求',
+  ai: '自動調度',
+  rival: 'AI 公司',
+  weather: '雨天減速',
+  events: '隨機事件',
+  funds: '有限資金',
+  wear: '維修與老化',
+  build: '自由建設',
 }
-export function addTrip(w,ids,start,route,operator='自營'){
- if(ids.length<2||ids.some((s,i)=>!w.net.stops[s]||ids[i-1]===s))return
- const id=(operator==='自營'?'S':'A')+(w.trips.length+1)
- let clock=Math.floor(start)
- const calls=ids.map((s,i)=>{
-  if(i)clock+=Math.ceil(route(ids[i-1],s).len/22)+55
-  return [s,clock,clock+25]
- })
- const t={calls,id,kind:'沙盒',operator,cars:6,delay:0}
- w.trips.push(t);return t
+export const presets = {
+  自由創造: 'physics signals ai demand build',
+  真實模擬: 'physics signals demand ai events wear',
+  鐵路經營: 'physics signals demand ai rival events funds wear build',
+  駕駛體驗: 'physics signals demand ai',
+  調度中心: 'physics signals demand events',
+  'AI 實驗室': 'physics signals demand ai rival events build',
 }
-export function addTrack(w,from,p,name,type){
- if(!w.flags.build||!name||!w.net.stops[from]||distance(p,w.net.stops[from].p)<50)return false
- const price=Math.ceil(distance(p,w.net.stops[from].p)*(type==='地面'?100:200))
- if(w.flags.funds&&w.balance<price)return false
- const id='X'+Object.keys(w.net.stops).length
- w.net.stops[id]={name,p}
- w.net.edges[from+'-'+id]=[w.net.stops[from].p,p]
- w.net.lines[type+' · '+id]=[from,id]
- w.balance-=price;w.cost+=price
- return id
-}
-export function positions(w,route,core){
- const list=[]
- for(const t of w.trips){
-  let c=w.cars[t.id]
-  if(!c){
-   const v=locate(t,w.now,route,core)
-   if(!v)continue
-   c=w.cars[t.id]={i:v.i,d:v.d,speed:Math.round(v.speed*10),people:0,wait:0,wear:0,doors:false,hold:0,manual:false,power:0,brake:0,departed:w.now}
+export function world(name, net, trips, now, jp, preset, model = fresh()) {
+  const w = {
+    name,
+    net: structuredClone(net),
+    trips: structuredClone(trips),
+    now: Math.floor(now),
+    jp,
+    preset,
+    flags: {},
+    balance: 10000000,
+    income: 0,
+    cost: 0,
+    count: 0,
+    fare: 50,
+    closed: [],
+    red: [],
+    cars: {},
+    goal: 0,
+    model: structuredClone(model),
+    log: [],
+    nextAI: now + 10,
+    stats: {},
+    platform: {},
   }
-  if(!c.done)list.push(pose(t,route,c.i,c.d,c.speed/10))
- }
- return list
+  w.model.last = {}
+  for (const key in rules) w.flags[key] = presets[preset].split(' ').includes(key)
+  return w
 }
-export function step(w,route,core){
- const flags=w.flags
- w.now++
- if(flags.rival&&w.now>=w.nextAI){
-  const lines=Object.values(w.net.lines).filter(l=>l[0].startsWith('0')&&+l[0]<500===w.jp||!w.jp&&+l[0]>500)
-  const line=lines[Math.floor(Math.random()*lines.length)]
-  if(line)addTrip(w,line,w.now,route,'AI')
-  w.nextAI=w.now+900
- }
- const active=positions(w,route,core),occupied=new Map(),reserved=new Set()
- for(const v of active)if(v.d>0)occupied.set([v.a,v.b].sort().join(),v.t.id)
- const priority=v=>{
-  const c=w.cars[v.t.id]
-  return core.dispatch(clamp(w.now-v.t.calls[c.i][2],0,86400),c.people,Math.min(86400,c.wait),w.goal)
- }
- if(flags.ai)active.sort((a,b)=>priority(b)-priority(a))
- for(const v of active){
-  const {a,b,path,t}=v,c=w.cars[t.id],key=[a,b].sort().join(),dep=t.calls[c.i][2]
-  if(flags.events&&Math.random()<.000003){c.hold=w.now+180;w.log.unshift(t.id+' 臨時檢查 3 分鐘')}
-  const block=w.closed.includes(b)||w.red.includes(a)||(flags.signals&&v.d===0&&occupied.has(key)&&occupied.get(key)!==t.id)
-  const stationKey=b+'-'+(w.platform[t.id]||1)
-  const stop=block||c.doors||c.hold>w.now||(!c.manual&&w.now<dep)||(!flags.ai&&!c.manual&&!c.go&&c.d===0)
-  const left=path.len-c.d,approach=flags.signals&&reserved.has(stationKey)
-  let limit=flags.weather?240:340
-  if(flags.wear&&c.wear>=100)limit=130
-  const braking=core.braking(clamp(c.speed,0,1400),10)
-  const duration=clamp(t.calls[c.i+1][1]-dep,1,14400)
-  const m=w.model.sections[t.kind+':'+a+'-'+b]
-  const plan=core.forecast(duration,m?.value||0,Math.min(100,m?.n||0),0)
-  const target=Math.min(limit,Math.ceil(path.len*10/Math.max(1,plan-30)))
-  const slowing=braking+c.speed/10>=left
-  const brake=stop||approach&&left<100+braking?15:slowing?10:c.manual?c.brake:0
-  const power=brake?0:c.manual?c.power:(c.speed<target?8:0)
-  c.speed=flags.physics?core.drive(clamp(c.speed,0,1400),power,brake,limit):brake?0:c.manual?Math.round(limit*c.power/10):target
-  if(!c.speed&&!stop&&!approach&&!c.manual)c.speed=10
-  if(!c.speed){c.wait++;continue}
-  if(!c.d){occupied.set(key,t.id);c.departed=w.now}
-  if(left<100+braking)reserved.add(stationKey)
-  c.d+=c.speed/10
-  if(c.d<path.len-1)continue
-  c.i++;c.speed=0;c.d=0;c.go=false;c.hold=w.now+25;c.wait=0
-  const ride=Math.round(path.len)
-  if(flags.wear)c.wear=Math.min(100,c.wear+ride/25000)
-  const cost=core.cost(Math.min(30,t.cars),Math.min(5000000,ride),Math.floor(c.wear))
-  const peak=[7,8,9,17,18,19].includes(Math.floor(w.now/3600)%24)
-  const demand=core.demand(peak?620:240,w.fare,clamp(w.now-t.calls[c.i][1],0,86400),Math.min(100,Math.floor(c.people/t.cars)))
-  const board=flags.demand?Math.min(t.cars*120,Math.ceil(demand*(flags.rival?.65:1))):0
-  c.people=board
-  if(t.operator!=='AI'){
-   w.count+=board;w.income+=board*w.fare;w.cost+=cost;w.balance+=board*w.fare-cost
+export function addTrip(w, ids, start, route, operator = '自營') {
+  if (ids.length < 2 || ids.some((s, i) => !w.net.stops[s] || ids[i - 1] === s)) return
+  const prefix = operator === '自營' ? 'S' : 'A'
+  w.sequence ??= w.trips.length
+  let id
+  do {
+    id = prefix + ++w.sequence
+  } while (w.trips.some((t) => t.id === id))
+  let clock = Math.floor(start)
+  const calls = ids.map((s, i) => {
+    if (i) clock += Math.ceil(route(ids[i - 1], s).len / 22) + 55
+    return [s, clock, clock + 25]
+  })
+  const t = { calls, id, kind: '沙盒', operator, cars: 6, delay: 0 }
+  w.trips.push(t)
+  return t
+}
+export function addTrack(w, from, p, name, type) {
+  if (!w.flags.build || !name || !w.net.stops[from] || distance(p, w.net.stops[from].p) < 50) return false
+  const price = Math.ceil(distance(p, w.net.stops[from].p) * (type === '地面' ? 100 : 200))
+  if (w.flags.funds && w.balance < price) return false
+  const id = 'X' + Object.keys(w.net.stops).length
+  w.net.stops[id] = { name, p }
+  const start = w.net.stops[from].p,
+    steps = Math.ceil(distance(start, p) / 80)
+  w.net.edges[from + '-' + id] = Array.from({ length: steps + 1 }, (_, i) =>
+    start.map((v, k) => v + ((p[k] - v) * i) / steps),
+  )
+  ;(w.net.structures ??= {})[from + '-' + id] = type
+  w.net.lines[type + ' · ' + id] = [from, id]
+  w.balance -= price
+  w.cost += price
+  return id
+}
+export function positions(w, route, core) {
+  const list = []
+  for (const t of w.trips) {
+    let c = w.cars[t.id]
+    if (!c) {
+      const v = locate(t, w.now, route, core)
+      if (!v) continue
+      c = w.cars[t.id] = {
+        i: v.i,
+        d: v.d,
+        speed: Math.round(v.speed * 10),
+        people: 0,
+        wait: 0,
+        wear: 0,
+        doors: false,
+        hold: 0,
+        manual: false,
+        power: 0,
+        brake: 0,
+        departed: w.now,
+      }
+    }
+    if (!c.done) list.push(pose(t, route, c.i, c.d, c.speed / 10))
   }
-  t.delay=Math.round((w.now-t.calls[c.i][1])/60)
-  observe(w.model,[{id:t.id,kind:t.kind,station:b}],w.now*1000,core)
-  if(c.i===t.calls.length-1)c.done=true
-  w.log.unshift(t.id+' 抵達 '+w.net.stops[b].name+' · '+board+' 人')
-  w.log.length=Math.min(25,w.log.length)
- }
+  return list
+}
+export function step(w, route, core) {
+  const flags = w.flags
+  w.now++
+  if (flags.rival && w.now >= w.nextAI) {
+    const lines = Object.values(w.net.lines).filter((l) => isJapan(l[0]) === w.jp)
+    const line = lines[Math.floor(Math.random() * lines.length)]
+    if (line) addTrip(w, line, w.now, route, 'AI')
+    w.nextAI = w.now + 900
+  }
+  const active = positions(w, route, core),
+    occupied = new Map(),
+    reserved = new Set()
+  for (const v of active) if (v.d > 0) occupied.set([v.a, v.b].sort().join(), v.t.id)
+  const priority = (v) => {
+    const c = w.cars[v.t.id]
+    return core.dispatch(
+      clamp(w.now - v.t.calls[c.i][2], 0, 86400),
+      c.people,
+      Math.min(86400, c.wait),
+      w.goal,
+    )
+  }
+  if (flags.ai) active.sort((a, b) => priority(b) - priority(a))
+  for (const v of active) {
+    const { a, b, path, t } = v,
+      c = w.cars[t.id],
+      key = [a, b].sort().join(),
+      dep = t.calls[c.i][2]
+    if (flags.events && Math.random() < 0.000003) {
+      c.hold = w.now + 180
+      w.log.unshift(t.id + ' 臨時檢查 3 分鐘')
+    }
+    const block =
+      w.closed.includes(b) ||
+      w.red.includes(a) ||
+      (flags.signals && v.d === 0 && occupied.has(key) && occupied.get(key) !== t.id)
+    const stationKey = b + '-' + (w.platform[t.id] || 1)
+    const stop =
+      block ||
+      c.doors ||
+      c.hold > w.now ||
+      (!c.manual && w.now < dep) ||
+      (!flags.ai && !c.manual && !c.go && c.d === 0)
+    const left = path.len - c.d,
+      approach = flags.signals && reserved.has(stationKey)
+    let limit = flags.weather ? 240 : 340
+    if (flags.wear && c.wear >= 100) limit = 130
+    const braking = core.braking(clamp(c.speed, 0, 1400), 10)
+    const duration = clamp(t.calls[c.i + 1][1] - dep, 1, 14400)
+    const m = w.model.sections[t.kind + ':' + a + '-' + b]
+    const plan = core.forecast(duration, m?.value || 0, Math.min(100, m?.n || 0), 0)
+    const target = Math.min(limit, Math.ceil((path.len * 10) / Math.max(1, plan - 30)))
+    const slowing = braking + c.speed / 10 >= left
+    const brake = stop || (approach && left < 100 + braking) ? 15 : slowing ? 10 : c.manual ? c.brake : 0
+    const power = brake ? 0 : c.manual ? c.power : c.speed < target ? 8 : 0
+    c.speed = flags.physics
+      ? core.drive(clamp(c.speed, 0, 1400), power, brake, limit)
+      : brake
+        ? 0
+        : c.manual
+          ? Math.round((limit * c.power) / 10)
+          : target
+    if (!c.speed && !stop && !approach && !c.manual) c.speed = 10
+    if (!c.speed) {
+      c.wait++
+      continue
+    }
+    if (!c.d) {
+      occupied.set(key, t.id)
+      c.departed = w.now
+    }
+    if (left < 100 + braking) reserved.add(stationKey)
+    c.d += c.speed / 10
+    if (c.d < path.len - 1) continue
+    c.i++
+    c.speed = 0
+    c.d = 0
+    c.go = false
+    c.hold = w.now + 25
+    c.wait = 0
+    const ride = Math.round(path.len)
+    if (flags.wear) c.wear = Math.min(100, c.wear + ride / 25000)
+    const cost = core.cost(Math.min(30, t.cars), Math.min(5000000, ride), Math.floor(c.wear))
+    const peak = [7, 8, 9, 17, 18, 19].includes(Math.floor(w.now / 3600) % 24)
+    const demand = core.demand(
+      peak ? 620 : 240,
+      w.fare,
+      clamp(w.now - t.calls[c.i][1], 0, 86400),
+      Math.min(100, Math.floor(c.people / t.cars)),
+    )
+    const board = flags.demand ? Math.min(t.cars * 120, Math.ceil(demand * (flags.rival ? 0.65 : 1))) : 0
+    c.people = board
+    if (t.operator !== 'AI') {
+      w.count += board
+      w.income += board * w.fare
+      w.cost += cost
+      w.balance += board * w.fare - cost
+    }
+    t.delay = Math.round((w.now - t.calls[c.i][1]) / 60)
+    observe(w.model, [{ id: t.id, kind: t.kind, station: b }], w.now * 1000, core)
+    if (c.i === t.calls.length - 1) c.done = true
+    w.log.unshift(t.id + ' 抵達 ' + w.net.stops[b].name + ' · ' + board + ' 人')
+    w.log.length = Math.min(25, w.log.length)
+  }
 }
