@@ -342,3 +342,32 @@ test('minute-only study freezes the next prediction before conditioning and reje
   assert.equal(z.errors.next[0], 25)
   assert.equal(study([{ ...a, at: 659 }, rows[1]], path, core).errors.next[0], 25)
 })
+import { useGrowth, growingDelay } from './quantized.js'
+test('a lower mean cannot promote worsening 15-second misses, and growth saturates', () => {
+  const g = {
+    n: 30,
+    misses: 7,
+    carryMiss: 6,
+    filterMiss: 7,
+    wins: 19,
+    losses: 10,
+    trend: 800,
+    carry: 1000,
+    filter: 950,
+  }
+  assert.equal(useGrowth(g), false)
+  g.misses = 6
+  assert.equal(useGrowth(g), true)
+  assert.equal(useGrowth({ ...g, n: 29 }), false)
+  const t = {
+    calls: [
+      ['a', 0, 10],
+      ['b', 110, 130],
+      ['c', 1300, 1300],
+    ],
+  }
+  const state = { minute: 8, index: 0, elapsed: 200, growth: 240 }
+  assert.equal(growingDelay(t, state, 0, core), 480)
+  assert.equal(growingDelay(t, state, 1, core), 540)
+  assert.equal(growingDelay(t, state, 2, core), 780)
+})

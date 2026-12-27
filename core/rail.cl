@@ -165,3 +165,13 @@ intent SectionPrior<i64>(physical:0..3600000,pool:0..3600000,total:0..180000000,
 fn sectionPrior implements SectionPrior {
     return [physical,pool,total,count] = (3*physical+2*pool+total)/(5+count);
 }
+// A disruption may persist past the latest report. Dampen the measured
+// delay growth rate and stop extrapolating after ten scheduled minutes.
+intent Growth<i64>(change:0..14400,elapsed:1..5400,horizon:0..600) -> 0..300 {
+    uses [];
+    ensures result == (change*horizon/(elapsed*2)>300 ? 300 : change*horizon/(elapsed*2));
+}
+fn growth implements Growth {
+    let extra [change,elapsed,horizon] = change*horizon/(elapsed*2);
+    return [extra] = extra>300 ? 300 : extra;
+}

@@ -2,7 +2,14 @@ import { study } from '../src/minute-study.js'
 import fs from 'node:fs'
 import { geometry } from '../src/engine.js'
 const route = geometry(JSON.parse(fs.readFileSync('public/network.json')))
-import { blankFilter, distinctReports, profiles, updateFilter, advance } from '../src/quantized.js'
+import {
+  blankFilter,
+  distinctReports,
+  profiles,
+  growingDelay,
+  updateFilter,
+  advance,
+} from '../src/quantized.js'
 import { predicted } from '../src/risk.js'
 const core = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync('public/rail.wasm'))).exports
 const load = (file) =>
@@ -23,6 +30,7 @@ const report = (values) =>
     : null
 const buckets = { decay: [], carry: [], filtered: [] }
 
+const trials = []
 const records = [],
   blind = []
 for (const file of fs.readdirSync('local').sort()) {
@@ -70,6 +78,12 @@ for (const file of fs.readdirSync('local').sort()) {
           Math.abs(train.calls[target][1] - moment) > 900
         )
           continue
+        if (past.growth)
+          trials.push(
+            [past.minute * 60, estimated.center, growingDelay(train, past, target, core)].map(
+              (x) => x - row.delay * 60,
+            ),
+          )
         const forecasts = {
           decay: Math.round(predicted(past.minute, age) * 60),
           carry: past.minute * 60,
@@ -115,4 +129,12 @@ function measure(rows) {
   const { errors, ...stats } = study(rows, route, core)
   return { ...stats, ...Object.fromEntries(Object.entries(errors).map(([k, v]) => [k, report(v)])) }
 }
-console.log(JSON.stringify({ tdx, tracked: measure(records), beforeTracking: measure(blind) }, null, 2))
+const growth = Object.fromEntries(
+  ['carry', 'filter', 'trend'].map((key, i) => [
+    key,
+    report(trials.map((row) => Math.max(0, -30 - row[i], row[i] - 60))),
+  ]),
+)
+console.log(
+  JSON.stringify({ tdx, growth, tracked: measure(records), beforeTracking: measure(blind) }, null, 2),
+)

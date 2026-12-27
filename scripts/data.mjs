@@ -7,6 +7,7 @@ import {
   advance,
   profiles,
   selectDelay,
+  growingDelay,
   strategy,
 } from '../src/quantized.js'
 import { blankMetro, ingestMetro, metroTrips, metroStats } from '../src/metro.js'
@@ -457,11 +458,10 @@ export function setup(server) {
           const t = scheduleNow.find((t) => t.id === row.id)
           const i = t?.calls.findIndex(([s]) => s === row.station)
           if (i >= prior.index)
-            estimates[row.id] = selectDelay(
-              advance(t, prior, i, refs, rail).center,
-              prior.minute,
-              prior.method,
-            )
+            estimates[row.id] =
+              prior.method === 'growth'
+                ? growingDelay(t, prior, i, rail)
+                : selectDelay(advance(t, prior, i, refs, rail).center, prior.minute, prior.method)
         }
         const updated = record(state, latest.tw, risk, estimates)
         save('local/risk.json', updated)

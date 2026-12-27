@@ -1,3 +1,4 @@
+import { useGrowth } from './quantized.js'
 import { cockpit, clearCab, setLever } from './cab.js'
 import { isJapan } from './japan.js'
 import './style.css'
@@ -1238,7 +1239,17 @@ function intervalCard() {
       group('跨站比較', m.n + ' 筆') +
       group('沿用誤點 · 區間外偏差', avg(m.carry)) +
       group('時間模型 · 區間外偏差', avg(m.filtered)) +
-      group('當前策略', { carry: '沿用誤點', filter: '區間推估', blend: '混合估計' }[m.method]) +
+      (m.growth?.n
+        ? group('誤點擴大模型 · ' + m.growth.n + ' 筆', useGrowth(m.growth) ? '啟用' : '觀察中') +
+          group(
+            '同批沿用 / 擴大偏差',
+            (m.growth.carry / m.growth.n).toFixed(1) +
+              ' / ' +
+              (m.growth.trend / m.growth.n).toFixed(1) +
+              ' 秒',
+          )
+        : '') +
+      group('一般策略', { carry: '沿用誤點', filter: '區間推估', blend: '混合估計' }[m.method]) +
       '<p>計算預測落在下次回報可能範圍外的秒數。落在範圍內記為零，不代表實際誤差為零。</p>',
   )
 }

@@ -92,12 +92,38 @@ export function distinctReports(rows) {
   }
   return [...byId.values()].filter(Boolean)
 }
+export function growingDelay(t, state, index, core) {
+  if (!state.growth || index <= state.index) return state.minute * 60
+  const horizon = Math.min(600, Math.max(0, t.calls[index][1] - t.calls[state.index][2]))
+  return state.minute * 60 + core.growth(state.growth, state.elapsed, horizon)
+}
+export function useGrowth(stats) {
+  return (
+    !!stats &&
+    stats.n >= 30 &&
+    stats.misses <= Math.min(stats.carryMiss, stats.filterMiss) &&
+    stats.wins > stats.losses &&
+    stats.trend < 0.95 * Math.min(stats.carry, stats.filter)
+  )
+}
 export function updateFilter(filter, trips, snap, core) {
   if (!snap?.at || filter.at >= snap.at) return
   const refs = profiles(trips),
     byId = new Map(trips.map((t) => [t.id, t]))
   const losses = (filter.losses ??= { n: 0, carry: 0, filtered: 0, selected: 0 })
   const method = strategy(losses)
+  const comparison = (losses.growth ??= {
+    n: 0,
+    misses: 0,
+    carryMiss: 0,
+    filterMiss: 0,
+    wins: 0,
+    losses: 0,
+    carry: 0,
+    filter: 0,
+    trend: 0,
+  })
+  const enabled = useGrowth(comparison)
   const tod = (snap.at / 1000 + 28800) % 86400
   for (const row of distinctReports(snap.rows)) {
     const t = byId.get(row.id)
@@ -109,20 +135,41 @@ export function updateFilter(filter, trips, snap, core) {
     const old = filter.trains[row.id]
     if (old && old.index === index && old.minute === row.delay) continue
     if (old && index < old.index) continue
-    let prior = null
+    let prior = null,
+      growth = 0,
+      elapsed = 1
     if (old && snap.at - old.at < 5400000) {
       prior = advance(t, old, index, refs, core)
       if (index > old.index && Math.abs(tod - arr - row.delay * 60) <= 900) {
         losses.n++
         losses.carry += gap(old.minute * 60, row.delay)
         losses.filtered += gap(prior.center, row.delay)
-        losses.selected += gap(selectDelay(prior.center, old.minute, method), row.delay)
+        const baseline = selectDelay(prior.center, old.minute, method)
+        const trend = growingDelay(t, old, index, core)
+        if (old.growth) {
+          comparison.n++
+          const err = gap(trend, row.delay),
+            carry = gap(old.minute * 60, row.delay)
+          if (err > 15) comparison.misses++
+          if (carry > 15) comparison.carryMiss++
+          if (gap(prior.center, row.delay) > 15) comparison.filterMiss++
+          comparison.trend += err
+          comparison.carry += carry
+          comparison.filter += gap(prior.center, row.delay)
+          if (err < carry) comparison.wins++
+          if (err > carry) comparison.losses++
+        }
+        losses.selected += gap(enabled && old.growth ? trend : baseline, row.delay)
+        elapsed = Math.max(1, Math.floor((snap.at - old.at) / 1000))
+        if (elapsed >= 60 && row.delay - old.minute >= 2) growth = (row.delay - old.minute) * 60
       }
       prior.sigma = Math.hypot(prior.sigma, Math.sqrt((snap.at - old.at) / 1000) * 0.6)
     }
     const posterior = condition(row.delay, prior, core)
     filter.trains[row.id] = {
       ...posterior,
+      growth,
+      elapsed,
       index,
       station: s,
       minute: row.delay,
@@ -131,7 +178,8 @@ export function updateFilter(filter, trips, snap, core) {
     }
   }
   filter.at = snap.at
-  for (const state of Object.values(filter.trains)) state.method = strategy(losses)
+  for (const state of Object.values(filter.trains))
+    state.method = state.growth && useGrowth(comparison) ? 'growth' : strategy(losses)
 }
 export const blankFilter = () => ({ at: 0, trains: {} })
 export function inferCalls(t, state, refs, core, now) {
@@ -145,7 +193,10 @@ export function inferCalls(t, state, refs, core, now) {
     const width = Math.ceil(1.645 * Math.hypot(est.sigma, Math.sqrt(age) * 0.55))
     const lo = i === state.index ? Math.min(state.low, est.center - width) : est.center - width
     const hi = i === state.index ? Math.max(state.high, est.center + width) : est.center + width
-    const selected = selectDelay(est.center, state.minute, state.method)
+    const selected =
+      state.method === 'growth'
+        ? growingDelay(t, state, i, core)
+        : selectDelay(est.center, state.minute, state.method)
     bounds.push([Math.max(0, Math.min(selected - width, lo)) + a, Math.max(selected + width, hi) + a])
     calls.push([s, a + selected, d + selected])
   }
