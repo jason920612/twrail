@@ -1,3 +1,4 @@
+import { turnoutState } from './turnout.js'
 import { trainLabel } from './train-identity.js'
 import { scenic } from './scenery.js'
 import { maxSpeed } from './toei.js'
@@ -84,13 +85,19 @@ export function cockpit(mode, w, v, core, net) {
   const red = c && (c.blocked || (c.d === 0 && w.red.includes(v.a)) || w.closed.includes(v.b))
   const warning = left < brake + 100 || c?.approach || c?.curve
   set('cab-id', trainLabel(v.t))
-  set('cab-route', net.stops[v.a].name + ' → ' + net.stops[v.b].name)
+  const turn = turnoutState(v.path, v.d, c?.turnout)
+  set(
+    'cab-route',
+    turn
+      ? (c.turnout.side === 1 ? '右側' : '左側') + ' · ' + turn.text + ' ' + turn.left + ' m'
+      : net.stops[v.a].name + ' → ' + net.stops[v.b].name,
+  )
   set('cab-speed', Math.round(v.speed * 3.6))
   set('cab-left', left > 1000 ? (left / 1000).toFixed(2) + ' km' : Math.round(left) + ' m')
   set('cab-braking', brake + ' m')
   set('cab-signal', !c ? '推估視角' : red ? '● 停車' : warning ? '● 減速' : '● 通行')
   el('cab-signal').style.color = !c ? '#acc8dc' : red ? '#ff8161' : warning ? '#ffcd55' : '#68ebbe'
-  set('cab-limit', c ? (c.curve ? '彎道 ' : '限速 ') + Math.round(max) : '無實際號誌')
+  set('cab-limit', c ? (c.turnout ? '道岔 ' : c.curve ? '彎道 ' : '限速 ') + Math.round(max) : '無實際號誌')
   set('cab-status', c ? (c.manual ? '手動駕駛' : '自動駕駛') : '班次狀態')
   set(
     'cab-power',

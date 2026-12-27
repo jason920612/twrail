@@ -1,5 +1,6 @@
+import { switchTrack, prepareTurnout, turnoutState } from './turnout.js'
 import { trainIdentity, matchesTrain, trainLabel } from './train-identity.js'
-import { fleet, referenceType } from './fleet.js'
+import { consistLength, fleet, referenceType } from './fleet.js'
 import { showroom } from './showroom.js'
 import { noticeIndex } from './notices.js'
 import { predictionKey } from './precision.js'
@@ -1165,6 +1166,177 @@ function labelById(id) {
   const train = trips.find((t) => t.id === id)
   return train ? trainLabel(train) : '識別碼 ' + id
 }
+function turnoutPanel(v, c) {
+  const box = $('#turnout')
+  if (!box || !c) return
+  const plan = c.turnout,
+    path = v.path
+  const state = turnoutState(path, c.d, plan)
+  const signature = state ? [plan.side, state.canCancel].join('/') : c.switchedAt == null ? 'ready' : 'done'
+  if (box.dataset.mode !== signature) {
+    box.dataset.mode = signature
+    if (!state) {
+      box.innerHTML =
+        '<div class="between"><b>模擬換軌</b><small>' +
+        (c.switchedAt != null ? '已回主線 · 已解鎖' : '主線行駛') +
+        '</small></div>' +
+        row(btn('turnout', '↖ 左側副線', '', '-1'), btn('turnout', '↗ 右側副線', '', '1')) +
+        '<small>自動減速至 45 km/h 以下，通過副線後回主線。</small>'
+    } else {
+      const y = plan.side === 1 ? 30 : 6
+      const top = 36 - y
+      box.innerHTML =
+        '<div class="between"><b>' +
+        (plan.side === 1 ? '右' : '左') +
+        '側副線</b><small id="switchStatus"></small></div>' +
+        '<svg viewBox="0 0 242 38" role="img" aria-label="主線與副線進路示意"><path d="M6 ' +
+        top +
+        'H236" stroke="#506477" stroke-width="3"/>' +
+        '<path id="switchDiagram" d="M6 ' +
+        top +
+        'H28 C54 ' +
+        top +
+        ' 54 ' +
+        y +
+        ' 80 ' +
+        y +
+        ' H162 C188 ' +
+        y +
+        ' 188 ' +
+        top +
+        ' 214 ' +
+        top +
+        ' H236" fill="none" stroke="#66dfc4" stroke-width="3" stroke-linecap="round"/>' +
+        '<circle cx="28" cy="' +
+        top +
+        '" r="4" fill="#ffca75"/><circle cx="214" cy="' +
+        top +
+        '" r="4" fill="#ffca75"/>' +
+        '<circle id="switchDot" r="5" fill="white" stroke="#142738" stroke-width="2"/></svg>' +
+        '<div class="between"><small id="switchDistance"></small><small>限速 45 km/h</small></div>' +
+        (state.canCancel
+          ? btn('turnout', '取消換軌', 'full', '0')
+          : '<small>進路鎖定中 · 車尾通過後解除</small>')
+    }
+  }
+  if (!state) return
+  $('#switchStatus').textContent = state.text
+  $('#switchDistance').textContent = (c.d < path.entry ? '距道岔 ' : '距解鎖 ') + state.left + ' m'
+  const diagram = $('#switchDiagram')
+  const marks = [plan.start - 65, path.entry, path.inside, path.exit, path.merge, path.clear]
+  const points = [0, 22, 81, 163, 222, diagram.getTotalLength()]
+  let i = 0
+  while (i < 4 && v.d > marks[i + 1]) i++
+  const u = clamp((v.d - marks[i]) / (marks[i + 1] - marks[i]), 0, 1)
+  const p = diagram.getPointAtLength(points[i] + u * (points[i + 1] - points[i]))
+  $('#switchDot').setAttribute('cx', p.x)
+  $('#switchDot').setAttribute('cy', p.y)
+}
+function followTurnout() {
+  mode = '3d'
+  follow = 'turnout'
+  if (rate > 5) rate = 1
+  view.map.stop()
+  view.show(list, selected, follow)
+  timeline()
+  $('#detail').scrollTop = 0
+  $('#turnout')?.scrollIntoView({ block: 'nearest' })
+}
+function trialSection(v) {
+  // Prefer the current interval. A short metro hop may require combining
+  // adjacent stops for a demonstration run on the same route.
+  const t = v.t
+  for (let span = 1; span <= 3; span++) {
+    for (let j = 0; j < t.calls.length - 1; j++) {
+      const i = (v.i + j) % (t.calls.length - 1)
+      if (!t.calls[i + span]) continue
+      const a = t.calls[i][0],
+        b = t.calls[i + span][0]
+      if (a === b) continue
+      const base = route(a, b, t.coast, t.line)
+      if (span > 1) {
+        const parts = t.calls
+          .slice(i, i + span)
+          .flatMap(([s], k) => route(s, t.calls[i + k + 1][0], t.coast, t.line).sections)
+        if (parts.join('/') !== base.sections.join('/')) continue
+      }
+      for (const d of [Math.ceil(consistLength(t, core)) + 10, 0]) {
+        const trial = prepareTurnout(t, base, d, 0, 1, core)
+        if (trial && prepareTurnout(t, base, d, 0, -1, core)) return { a, b, len: base.len, span, d }
+      }
+    }
+  }
+}
+function offerTrial() {
+  const v = list.find((x) => x.t.id === selected)
+  if (!v || w) return
+  const trial = trialSection(v)
+  if (!trial) return toast('這班車沿途沒有足夠的換軌距離，請選擇較長的區間')
+  const { t } = v
+  const { a, b, len, span, d } = trial
+  modal(
+    '<h2>模擬換軌</h2>' +
+      group(esc(trainLabel(t)), name(a) + ' → ' + name(b)) +
+      '<p>在獨立沙盒試跑，從主線駛入副線，再自動回主線。道岔與副線為模擬配置。' +
+      (span > 1 ? '試跑途中不停站。' : '') +
+      '</p>' +
+      row(btn('tryTurnout', '↖ 左側副線', '', '-1'), btn('tryTurnout', '↗ 右側副線', 'primary', '1')),
+  )
+  for (const button of document.querySelectorAll('#modal [data-act=tryTurnout]'))
+    button.onclick = () => {
+      const clock = Math.floor(now)
+      const end = clock + Math.ceil((len - d) / 12.5) + 20
+      // Only copy identity and rolling stock. Live time corrections and
+      // station indices refer to a different timetable.
+      const run = {
+        calls: [
+          [a, clock, clock],
+          [b, end, end],
+        ],
+        delay: 0,
+      }
+      for (const k of [
+        'id',
+        'trainNo',
+        'kind',
+        'jrService',
+        'line',
+        'simulation',
+        'metro',
+        'toei',
+        'number',
+        'coast',
+        'hsr',
+        'cars',
+        'modelKey',
+        'color',
+      ])
+        run[k] = t[k]
+      const trialWorld = world('換軌試跑 · ' + trainLabel(t), net, [run], clock, jp, '駕駛體驗')
+      trialWorld.flags.demand = false
+      Object.assign(trialWorld, { area, pref, tokyo, trial: t.id })
+      if (tokyo) trialWorld.fares = route.toeiFares
+      $('dialog').close()
+      enter(trialWorld)
+      w.cars[t.id].d = d
+      refresh()
+      pick(t.id, false)
+      requestTurnout(+button.dataset.id)
+    }
+}
+function requestTurnout(side) {
+  const v = list.find((x) => x.t.id === selected)
+  if (!v || !w) return
+  const resume = w.trial === selected && w.cars[selected].switchedAt === w.now
+  const error = switchTrack(w, v.t, route, core, side)
+  if (error) return toast(error)
+  refresh()
+  if (side) {
+    toast('')
+    if (resume && !rate) rate = 1
+    followTurnout()
+  } else toast('已取消換軌，維持主線')
+}
 function detail() {
   const v = list.find((v) => v.t.id === selected)
   if (!v) {
@@ -1200,6 +1372,9 @@ function detail() {
       btn('follow', '車窗', '', 'window'),
       btn('follow', '自由', '', ''),
     ) +
+    (c
+      ? '<section id="turnout"></section>'
+      : btn('trialSwitch', '模擬換軌 · 沙盒試跑', 'full switchTrial')) +
     '<p>' +
     (t.toei && !w
       ? t.realtime
@@ -1362,6 +1537,7 @@ function telemetry() {
     return
   }
   const audit = !w && live && data.precision
+  if (w) turnoutPanel(v, w.cars[selected])
   const frozen = w?.cars[selected]?.frozen
   const cutIndex =
     !w && v.t.quantized?.dwellCuts
@@ -1940,6 +2116,8 @@ document.addEventListener('click', async (e) => {
   if (act === 'minus') view.map.zoomOut()
   if (act === 'home') view.fly(net.stops[from].p, 11.9)
   if (act === 'pick') pick(id)
+  if (act === 'trialSwitch') offerTrial()
+  if (act === 'turnout') requestTurnout(+id)
   if (act === 'close') clear()
   if (act === 'distance') button.textContent = view.scenicDistance() ? '遠景' : '近景'
   if (act === 'follow') {
@@ -1987,6 +2165,7 @@ document.addEventListener('click', async (e) => {
       const modelKey = t.id
       for (const action of ['useModel', 'resetModel'])
         $('#modal [data-act="' + action + '"]').onclick = () => {
+          if (w?.cars[modelKey]?.turnout) return toast('出清道岔後可變更車型')
           const train = trips.find((x) => x.id === modelKey)
           if (train) {
             if (action === 'useModel') train.modelKey = $('#stockSelect').value
@@ -2262,6 +2441,7 @@ document.addEventListener('click', async (e) => {
       detail()
     }
     if (act === 'remove') {
+      if (c.turnout) return toast('請先取消換軌或等車尾離開道岔')
       if (c.boarded) return toast('請等列車進站結算後再移除')
       w.trips = trips = trips.filter((t) => t.id !== selected)
       clear()
@@ -2389,6 +2569,12 @@ async function init() {
       while (carry >= 1) {
         step(w, route, core)
         carry--
+        if (w.trial && w.cars[w.trial]?.switchedAt === w.now) {
+          rate = 0
+          carry = 0
+          timeline()
+          toast('換軌完成 · 試跑已暫停，可繼續行駛或返回原世界')
+        }
       }
       now = w.now
     } else {

@@ -1060,3 +1060,26 @@ button.primary:hover {
     bottom: 76px;
   }
 }
+
+#turnout {
+  background: #112a31;
+  padding: 10px 12px;
+  border: 1px solid #31525c;
+  border-radius: 10px;
+}
+#turnout b, .switchTrial, #switchStatus {
+  color: var(--accent);
+}
+#turnout svg {
+  display:block;
+  width:100%;
+  margin: 4px 0;
+}
+#turnout button {
+  margin: 7px 0;
+  padding:7px 5px;
+}
+#turnout > small {
+  display:block;
+  line-height:1.6;
+}

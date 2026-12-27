@@ -322,10 +322,10 @@ export function locate(t, now, route, core) {
   const speed = ((path.len / dur) * Math.min(1, elapsed / dur / 0.15, (dur - elapsed) / dur / 0.15)) / 0.85
   return pose(t, route, i, path.len * f, speed)
 }
-export function pose(t, route, i, d, speed) {
+export function pose(t, route, i, d, speed, override) {
   const [a] = t.calls[i],
     [b] = t.calls[i + 1],
-    path = route(a, b, t.coast, t.line)
+    path = override ?? route(a, b, t.coast, t.line)
   function sample(offset) {
     let j = i,
       p = path,

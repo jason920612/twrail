@@ -91,6 +91,7 @@ export function createMap(click, getCore) {
         relief: terrainSource,
         base: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' },
         rails: { type: 'geojson', tolerance: 0.1, data: geo([]) },
+        sidings: { type: 'geojson', tolerance: 0, data: geo([]) },
         stops: { type: 'geojson', data: geo([]) },
         journey: { type: 'geojson', tolerance: 0.1, data: geo([]) },
         notices: { type: 'geojson', data: geo([]) },
@@ -115,6 +116,13 @@ export function createMap(click, getCore) {
           layout: railLayout,
           source: 'rails',
           paint: { 'line-color': ['coalesce', ['get', 'color'], '#4bdac1'], 'line-width': lerp(9, 1.4, 5) },
+        },
+        {
+          id: 'siding',
+          type: 'line',
+          source: 'sidings',
+          layout: railLayout,
+          paint: { 'line-color': '#ffbf55', 'line-width': lerp(10, 1.5, 5) },
         },
         {
           id: 'journey',
@@ -208,7 +216,7 @@ export function createMap(click, getCore) {
     poses = [],
     focus,
     follow = '',
-    lastLine = ''
+    lastLine
   const markers = new Map()
   let notices = geo([])
   let closeView = false,
@@ -226,8 +234,8 @@ export function createMap(click, getCore) {
         next !== 'rail' && !(item.id === 'buildings' && next === '3d') && !(hide && item.id === 'place'),
       )
     for (const id of Object.keys(aerial)) show(id, next === '3d')
-    for (const id of ['station', 'names', 'chosen', 'track', 'glow', 'journey']) show(id, !hide)
-    for (const id of ['glow', 'track', 'chosen'])
+    for (const id of ['station', 'names', 'chosen', 'track', 'glow', 'siding', 'journey']) show(id, !hide)
+    for (const id of ['glow', 'track', 'chosen', 'siding'])
       map.setPaintProperty(
         id,
         'line-opacity',
@@ -288,6 +296,18 @@ export function createMap(click, getCore) {
   })
   function draw() {
     if (!ready) return
+    const sidings = poses.filter((v) => v.path.siding || v.clearedSiding)
+    if (
+      sidings.length !== layer.sidings.length ||
+      sidings.some((v, i) => (v.path.siding || v.clearedSiding) !== layer.sidings[i]?.path)
+    ) {
+      layer.sidings = sidings.map((v) => ({
+        path: v.path.siding || v.clearedSiding,
+        edge: net.structures?.[v.a + '-' + v.b] ? v.a + '-' + v.b : v.b + '-' + v.a,
+        loop: true,
+      }))
+      map.getSource('sidings').setData(geo(layer.sidings.map((s) => feature('LineString', s.path))))
+    }
     const active = new Set(),
       z = map.getZoom(),
       bounds = map.getBounds()
@@ -416,7 +436,7 @@ export function createMap(click, getCore) {
         camera = undefined
         closeView = false
       }
-      const line = v?.a + '-' + v?.b
+      const line = v?.path
       if (ready && lastLine !== line) {
         lastLine = line
         map.getSource('selected').setData(geo(v ? [feature('LineString', v.path.points)] : []))
@@ -440,6 +460,22 @@ export function createMap(click, getCore) {
               0,
             ),
           )
+        } else if (follow === 'turnout') {
+          // Frame the first few coaches so both tracks and the switch are visible.
+          const mobile = innerWidth <= 850
+          map.jumpTo({
+            center: v.sample(-25),
+            pitch: 46,
+            zoom: mobile ? 18.15 : 18.85,
+            bearing: v.bearing + 24,
+            padding: {
+              top: 0,
+              left: mobile ? 0 : 96,
+              right: 0,
+              bottom: mobile ? Math.round(innerHeight * 0.4) : 0,
+            },
+            retainPadding: false,
+          })
         } else
           map.jumpTo({
             center: v.p,
@@ -487,6 +523,7 @@ function trainsLayer(getCore) {
     type: 'custom',
     renderingMode: '3d',
     poses: [],
+    sidings: [],
     onAdd(m, gl) {
       map = m
       renderer = new THREE.WebGLRenderer({ canvas: m.getCanvas(), context: gl })
@@ -526,7 +563,9 @@ function trainsLayer(getCore) {
       const center = map.getCenter().toArray()
       const dx = radius / (110000 * Math.cos((center[1] * Math.PI) / 180)),
         dy = radius / 110000
-      for (const { edge, path, west, east, south, north } of this.tracks) {
+      for (const { edge, path, west, east, south, north, loop } of this.sidings.length
+        ? [...this.sidings, ...this.tracks]
+        : this.tracks) {
         if (
           west > center[0] + dx ||
           east < center[0] - dx ||
@@ -547,7 +586,27 @@ function trainsLayer(getCore) {
           const z = lift + (relief ? 0.28 : 0) + (h1 + h2) / 2,
             span = Math.hypot(l, h2 - h1),
             slope = Math.atan2(h2 - h1, l)
-          box((x + u) / 2, (y + v) / 2, z + 0.16, span + 0.25, 4, 0.32, r, 0x48505b, slope)
+          box(
+            (x + u) / 2,
+            (y + v) / 2,
+            z + (loop ? 0.17 : 0.16),
+            span + 0.25,
+            4,
+            0.32,
+            r,
+            loop ? 0x514c43 : 0x48505b,
+            slope,
+          )
+          if (loop && map.getZoom() >= 17) {
+            // Raised sleepers and a ground indicator at both turnout toes.
+            if (l > 1) box((x + u) / 2, (y + v) / 2, z + 0.346, 0.24, 2.6, 0.06, r, 0x837364, slope)
+            if (i === 1 || i === path.length - 1) {
+              const xx = (i === 1 ? u : x) - Math.sin(r) * 3.8,
+                yy = (i === 1 ? v : y) + Math.cos(r) * 3.8
+              box(xx, yy, z + 0.73, 0.42, 0.42, 1.45, r, 0x27323c)
+              box(xx, yy, z + 1.6, 0.48, 0.48, 0.34, r, 0xffbf55)
+            }
+          }
           for (const off of [-0.65, 0.65])
             box(
               (x + u) / 2 - off * Math.sin(r),
@@ -557,7 +616,7 @@ function trainsLayer(getCore) {
               0.14,
               0.18,
               r,
-              0xb4c3cb,
+              loop ? 0xffce77 : 0xb4c3cb,
               slope,
             )
           if (lift) box(u, v, z - 3.5, 1.5, 3, 7, r, 0x8295a3)
@@ -574,7 +633,7 @@ function trainsLayer(getCore) {
                 0x677285,
                 slope,
               )
-          if (!this.photo && i === 1 && l > 0)
+          if (!loop && !this.photo && i === 1 && l > 0)
             box(x - 6 * Math.sin(r), y + 6 * Math.cos(r), z + 0.65, 90, 6, 1.3, r, 0x98aaba)
         }
       }

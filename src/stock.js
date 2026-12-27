@@ -1,26 +1,10 @@
 import { coach } from './coach.js'
-import { referenceType, fleet } from './fleet.js'
+import { stockSpec, fleet, profiles } from './fleet.js'
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
 // Body dimensions in metres. Body and glazing share the same rounded
 // cross-section so that the windscreen follows the taper into the nose.
-const profiles = {
-  express: { pitch: 25, width: 3.36, roof: 4.1, paint: 0xf9fcff, line: 0xf78027, nose: 8.5 },
-  intercity: { pitch: 20.5, width: 2.96, roof: 4.18, paint: 0xf1f5fa, line: 0xb83238, nose: 2.1 },
-  regional: { pitch: 20, width: 2.95, roof: 4.23, paint: 0xd0dbe5, line: 0x409bd0, nose: 0.8 },
-  metro: { pitch: 23.5, width: 3.15, roof: 4.2, paint: 0xc5ccd2, line: 0x116db4, nose: 0.5 },
-  compact: { pitch: 13.8, width: 2.54, roof: 3.6, paint: 0xebeeef, line: 0x9c643b, nose: 0.5 },
-  jr: { pitch: 20, width: 2.94, roof: 4.25, paint: 0xceced1, line: 0x28537d, nose: 1.2 },
-}
-function type(t) {
-  if (t.hsr || t.kind === '模擬新幹線') return 'express'
-  if (t.toei) return t.number >= 5 ? 'compact' : 'metro'
-  if (t.metro) return t.line === '文湖線' ? 'compact' : 'metro'
-  if (t.kind.includes('自強') || ['太魯閣', '普悠瑪', '特急'].includes(t.kind)) return 'intercity'
-  if (t.line) return 'jr'
-  return 'regional'
-}
 function carGeometry(spec, cab, tail, night) {
   const { pitch, width, roof, paint, line, nose } = spec
   const h = pitch / 2 - 0.17,
@@ -180,8 +164,7 @@ export function rollingStock(scene) {
     for (const batch of batches.values()) batch.count = 0
     for (const v of poses) {
       const { t, sample } = v,
-        variant = referenceType(t) ?? type(t),
-        spec = fleet[variant] ?? profiles[variant]
+        { variant, spec } = stockSpec(t)
       const z = (styles[v.a + '-' + v.b] || styles[v.b + '-' + v.a]) === '高架' ? 7 : 0
       const n = Math.min(20, t.cars || 8)
       for (let i = 0; i < n; i++) {

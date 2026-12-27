@@ -454,3 +454,14 @@ fn railSetback implements RailSetback {
     let cap [shorter] = shorter*45/100;
     return [cap,requested] = cap<requested ? cap : requested;
 }
+
+// Sandbox crossover. A cubic smoothstep joins parallel track centres
+// 6.4 metres apart with zero lateral slope at both ends. Output in mm.
+intent TurnoutShift<i64>(phase:0..1000) -> 0..6400 {
+    uses [];
+    ensures result == (phase*phase*(3000-2*phase)*64/10000000>6400 ? 6400 : phase*phase*(3000-2*phase)*64/10000000);
+}
+fn turnoutShift implements TurnoutShift {
+    let offset [phase] = phase*phase*(3000-2*phase)*64/10000000;
+    return [offset] = offset>6400 ? 6400 : offset;
+}

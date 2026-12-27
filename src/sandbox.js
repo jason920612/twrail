@@ -1,3 +1,4 @@
+import { switchedPath, turnoutLocks, turnoutLimit, releaseTurnout } from './turnout.js'
 import { trainLabel } from './train-identity.js'
 import { maxSpeed } from './toei.js'
 import { buildTrack, curveLimit } from './construction.js'
@@ -97,24 +98,28 @@ export function positions(w, route, core, fraction = 0, simulation = false) {
       }
     }
     if (c.done) continue
+    const a = t.calls[c.i][0],
+      b = t.calls[c.i + 1][0]
+    const base = route(a, b, t.coast, t.line)
+    let path = switchedPath(base, c.turnout, core)
+    if (!path) {
+      // A newly built shortcut may change the route of a saved train.
+      // A turnout that no longer fits cannot be used on the new alignment.
+      delete c.turnout
+      path = base
+      c.d = Math.min(c.d, path.len)
+      c.speed = 0
+      c.hold = w.now + 25
+      w.log.unshift(trainLabel(t) + ' 路線變更，換軌取消並暫停 25 秒')
+      w.log.length = Math.min(w.log.length, 25)
+    }
     if (simulation) {
-      const a = t.calls[c.i][0],
-        b = t.calls[c.i + 1][0]
-      list.push({ t, a, b, d: c.d, path: route(a, b, t.coast, t.line) })
+      list.push({ t, a, b, d: c.d, path })
       continue
     }
-    list.push(
-      pose(
-        t,
-        route,
-        c.i,
-        Math.min(
-          route(t.calls[c.i][0], t.calls[c.i + 1][0], t.coast, t.line).len,
-          c.d + (c.speed * fraction) / 10,
-        ),
-        c.speed / 10,
-      ),
-    )
+    const v = pose(t, route, c.i, Math.min(path.len, c.d + (c.speed * fraction) / 10), c.speed / 10, path)
+    if (c.clearedLoop) v.clearedSiding = switchedPath(base, c.clearedLoop, core)?.siding
+    list.push(v)
   }
   return list
 }
@@ -125,6 +130,7 @@ export function step(w, route, core) {
   refreshDemand(w, core)
   if (flags.rival && w.now >= w.nextAI) dispatchCompany(w, route, core, addTrip)
   const active = positions(w, route, core, 0, true),
+    lockedByOther = turnoutLocks(active),
     occupied = new Map(),
     reserved = new Set()
   for (const v of active) if (v.d > 0) occupied.set([v.a, v.b].sort().join(), v.t.id)
@@ -149,6 +155,7 @@ export function step(w, route, core) {
     }
     const block =
       w.closed.includes(b) ||
+      (v.d === 0 && lockedByOther(t, path)) ||
       (v.d === 0 && w.red.includes(a)) ||
       (flags.signals && v.d === 0 && occupied.has(key) && occupied.get(key) !== t.id)
     const stationKey = b + '-' + (w.platform[t.id] || 1)
@@ -210,7 +217,13 @@ export function step(w, route, core) {
     }
     if (left < 100 + braking) reserved.add(stationKey)
     c.d += c.speed / 10
+    if (c.turnout && c.d >= path.clear) {
+      releaseTurnout(w, c, t, path)
+      continue
+    }
     if (c.d < path.len - 1) continue
+    delete c.clearedLoop
+    delete c.switchedAt
     c.i++
     c.speed = 0
     c.d = 0
@@ -250,7 +263,7 @@ export function speedLimit(w, t, c) {
         : 340
   if (t.toei) limit = Math.round(maxSpeed(t) * (flags.weather ? 0.8 : 1))
   if (flags.wear && c.wear >= 100) limit = Math.min(limit, 130)
-  return limit
+  return c.turnout ? Math.min(limit, turnoutLimit) : limit
 }
 export function timetable(w, ids, start, route, repeat, minutes, cars) {
   if (![start, repeat, minutes, cars].every(Number.isFinite) || ids.length < 2) return []

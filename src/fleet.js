@@ -72,3 +72,31 @@ export function referenceType(t) {
     普悠瑪: 'puyuma',
   }[t.kind]
 }
+
+export const profiles = {
+  express: { pitch: 25, width: 3.36, roof: 4.1, paint: 0xf9fcff, line: 0xf78027, nose: 8.5 },
+  intercity: { pitch: 20.5, width: 2.96, roof: 4.18, paint: 0xf1f5fa, line: 0xb83238, nose: 2.1 },
+  regional: { pitch: 20, width: 2.95, roof: 4.23, paint: 0xd0dbe5, line: 0x409bd0, nose: 0.8 },
+  metro: { pitch: 23.5, width: 3.15, roof: 4.2, paint: 0xc5ccd2, line: 0x116db4, nose: 0.5 },
+  compact: { pitch: 13.8, width: 2.54, roof: 3.6, paint: 0xebeeef, line: 0x9c643b, nose: 0.5 },
+  jr: { pitch: 20, width: 2.94, roof: 4.25, paint: 0xceced1, line: 0x28537d, nose: 1.2 },
+}
+function type(t) {
+  if (t.hsr || t.kind === '模擬新幹線') return 'express'
+  if (t.toei) return t.number >= 5 ? 'compact' : 'metro'
+  if (t.metro) return t.line === '文湖線' ? 'compact' : 'metro'
+  if (t.kind.includes('自強') || ['太魯閣', '普悠瑪', '特急'].includes(t.kind)) return 'intercity'
+  if (t.line) return 'jr'
+  return 'regional'
+}
+
+export function stockSpec(t) {
+  const variant = referenceType(t) ?? type(t)
+  return { variant, spec: fleet[variant] ?? profiles[variant] }
+}
+export function consistLength(t, core) {
+  const { spec } = stockSpec(t)
+  const cab = Math.round((spec.cabPitch ?? spec.pitch) * 1000)
+  const index = Math.max(0, Math.min(20, t.cars || 8) - 1)
+  return (core.consistOffset(index, cab, Math.round(spec.pitch * 1000)) + cab) / 1000
+}
