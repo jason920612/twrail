@@ -88,6 +88,7 @@ export function createMap(click) {
         rails: { type: 'geojson', data: geo([]) },
         stops: { type: 'geojson', data: geo([]) },
         journey: { type: 'geojson', data: geo([]) },
+        notices: { type: 'geojson', data: geo([]) },
         draft: { type: 'geojson', data: geo([]) },
         selected: { type: 'geojson', data: geo([]) },
       },
@@ -110,6 +111,17 @@ export function createMap(click) {
           type: 'line',
           source: 'journey',
           paint: { 'line-color': '#ffc767', 'line-width': 5 },
+        },
+        {
+          id: 'noticeTracks',
+          type: 'line',
+          source: 'notices',
+          filter: ['==', '$type', 'LineString'],
+          paint: {
+            'line-color': ['case', ['==', ['get', 'level'], 2], '#ff6477', '#ffad56'],
+            'line-width': lerp(9, 3, 8),
+            'line-dasharray': [2, 1],
+          },
         },
         {
           id: 'chosen',
@@ -148,6 +160,19 @@ export function createMap(click) {
           },
         },
         {
+          id: 'noticeStops',
+          type: 'circle',
+          source: 'notices',
+          filter: ['==', '$type', 'Point'],
+          paint: {
+            'circle-radius': lerp(8, 5, 11),
+            'circle-color': '#ffad56',
+            'circle-opacity': 0.5,
+            'circle-stroke-width': 2,
+            'circle-stroke-color': '#ff6477',
+          },
+        },
+        {
           id: 'names',
           type: 'symbol',
           source: 'stops',
@@ -172,8 +197,10 @@ export function createMap(click) {
     follow = '',
     lastLine = ''
   const markers = new Map()
+  let notices = geo([])
   function update() {
     if (!ready || !net) return
+    map.getSource('notices').setData(notices)
     const colors = {}
     for (const [name, ids] of Object.entries(net.lines))
       if (services[name]) ids.slice(1).forEach((s, i) => (colors[ids[i] + '-' + s] = services[name][1]))
@@ -263,6 +290,17 @@ export function createMap(click) {
   })
   return {
     map,
+    notices(index) {
+      notices = geo(
+        index
+          ? [
+              ...index.paths.map(({ points, level }) => feature('LineString', points, { level })),
+              ...index.stations.map(({ point, level }) => feature('Point', point, { level })),
+            ]
+          : [],
+      )
+      if (ready) map.getSource('notices').setData(notices)
+    },
     preview(path, points) {
       if (!ready) return
       map
@@ -277,13 +315,16 @@ export function createMap(click) {
     journey(paths) {
       if (!ready) return
       map.getSource('journey').setData(geo(paths.map((p) => feature('LineString', p))))
+      this.fitPaths(paths)
+    },
+    fitPaths(paths) {
       if (paths.length) {
         const bounds = new maplibregl.LngLatBounds()
         for (const p of paths.flat()) bounds.extend(p)
         map.fitBounds(bounds, {
           padding:
             innerWidth > 850
-              ? { left: 360, right: 80, top: 80, bottom: 120 }
+              ? { left: Math.min(455, innerWidth * 0.48), right: 80, top: 80, bottom: 120 }
               : { left: 32, right: 32, top: 88, bottom: innerHeight * 0.4 },
           maxZoom: 14,
         })

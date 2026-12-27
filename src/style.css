@@ -962,3 +962,27 @@ details summary {
     bottom: calc(var(--analysis-size, 35vh) + 72px);
   }
 }
+.notice-source {
+  color: var(--accent);
+  font-size: 12px;
+  text-decoration: none;
+}
+.notice-btn,
+.notice-item {
+  background: #392d20;
+  color: #ffcc82;
+  border: 1px solid #795535;
+  border-radius: 9px;
+  padding: 10px;
+  margin: 9px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.notice-item p {
+  color: #f1d9bd;
+}
+.service-note {
+  display: block;
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}

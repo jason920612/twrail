@@ -1,3 +1,4 @@
+import { refreshNotices, noticesAt } from './notices.mjs'
 import { refreshToei, tokyoData } from './toei.mjs'
 import { newWindows, updateWindows, windowStats } from '../src/jr-window.js'
 import { replayJR } from './jr-benchmark.mjs'
@@ -464,6 +465,14 @@ function pastMetro(day, when) {
   return []
 }
 export function setup(server) {
+  const pollNotices = () => {
+    refreshNotices('tw')
+    refreshNotices('tokyo')
+  }
+  pollNotices()
+  const noticeTimer = setInterval(pollNotices, 120000)
+  noticeTimer.unref()
+  server.httpServer?.once('close', () => clearInterval(noticeTimer))
   refreshTiming()
   const timingTimer = setInterval(refreshTiming, 86400000)
   timingTimer.unref()
@@ -549,8 +558,12 @@ export function setup(server) {
     const when = Number(params.get('at')) || Date.now()
     try {
       if (Math.abs(when - Date.now()) > 365 * 86400000) throw Error('日期超出範圍')
-      if (params.get('region') === 'tokyo')
-        return res.end(JSON.stringify(await tokyoData(when, rail, params.get('live') === '0')))
+      const liveNotices = params.get('live') !== '0' && Math.abs(Date.now() - when) < 90000
+      if (params.get('region') === 'tokyo') {
+        const result = await tokyoData(when, rail, params.get('live') === '0')
+        result.notices = noticesAt('tokyo', when, liveNotices)
+        return res.end(JSON.stringify(result))
+      }
       const day = date(when, h)
       let snap
       const replayJR = jp && (params.get('live') === '0' || Math.abs(when - Date.now()) > 90000)
@@ -600,6 +613,7 @@ export function setup(server) {
         trains: [],
       }
       if (!jp) {
+        result.notices = noticesAt('tw', when, liveNotices)
         await metroSession.busy
         result.metro =
           when < Date.now() - 90000 ? pastMetro(day, when) : metroTrips(metro, when, route, rail)

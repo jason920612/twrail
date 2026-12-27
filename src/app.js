@@ -1,3 +1,4 @@
+import { noticeIndex } from './notices.js'
 import { previewTrack, buildTrack } from './construction.js'
 import { connection, timingBuffer } from './planner.js'
 import { savedNames, saveWorld, readWorld } from './saves.js'
@@ -197,9 +198,14 @@ function showTrip() {
     toast('即將抵達 ' + net.stops[leg.s].name + '，請準備下車')
   }
   const onward = next && trips.find((t) => t.id === next.id)
-  const transfer = onward?.calls.find(
-    ([s, , , seq]) => s === next.origin && (next.boardingSequence == null || next.boardingSequence === seq),
-  )
+  const activeNotice = rideNotices(t, leg)
+  const onwardNotice = rideNotices(onward, next)
+  const transfer =
+    !onwardNotice?.cancelled &&
+    onward?.calls.find(
+      ([s, , , seq]) =>
+        s === next.origin && (next.boardingSequence == null || next.boardingSequence === seq),
+    )
   if (transfer) {
     next.start = transfer[2]
     next.early = timingBuffer(onward, onward.calls.indexOf(transfer), true)
@@ -217,7 +223,7 @@ function showTrip() {
   let warning = ''
   if (next) {
     const link = connection(core, next.start - leg.arr, j.walk, leg.late, next.early)
-    if (!transfer || link.margin < 0) {
+    if (!transfer || link.margin < 0 || onwardNotice?.items.length) {
       const ready = arrived ? Math.ceil(now) : leg.arr + leg.late
       const key = [j.index, ready, next.start, link.margin, !!transfer].join('/')
       if (j.altKey !== key || j.altTrips !== trips) {
@@ -234,14 +240,18 @@ function showTrip() {
           j.walk,
           true,
           true,
-        ).find((r) => !r.deficit && r.legs[0].id !== next.id)
+        ).find((r) => !r.deficit && !r.exposure && r.legs[0].id !== next.id)
         j.alt = alt
       }
-      warning = !transfer
-        ? '後續班次待確認'
-        : link.slack < 0
-          ? '轉乘時間不足'
-          : '轉乘緩衝差 ' + duration(-link.margin)
+      warning = onwardNotice?.cancelled
+        ? '後續班次公告停駛'
+        : onwardNotice?.items.length
+          ? esc(onwardNotice.items[0].title)
+          : !transfer
+            ? '後續班次待確認'
+            : link.slack < 0
+              ? '轉乘時間不足'
+              : '轉乘緩衝差 ' + duration(-link.margin)
       const option = j.alt?.legs[0]
       warning += option
         ? '，可改搭 ' +
@@ -268,6 +278,9 @@ function showTrip() {
         ? hh(leg.start).slice(0, 5) + ' 開車'
         : '約 ' + left + ' 分後下車') +
     (next ? ' · 轉 ' + esc(next.id) : '') +
+    (activeNotice?.cancelled
+      ? '<p class="warn">本班公告停駛，請重新規劃</p>'
+      : noticeLabel(activeNotice?.items)) +
     '<p class="warn">' +
     warning +
     '</p>' +
@@ -349,6 +362,7 @@ function finishDraft() {
 }
 function setNet(n) {
   stopJourney()
+  view.notices(null)
   net = n
   route = geometry(n)
   if (w?.tokyo) route.toeiFares = w.fares
@@ -437,6 +451,8 @@ async function load() {
     if (!res.ok) throw Error(d.issue)
     data = d
     trips = buildTrips(data, jp, net, route, core)
+    route.notices = noticeIndex(d.notices?.items, net, route, trips)
+    view.notices(route.notices)
     now = localTime(at, jp)
     ready = true
     refresh()
@@ -537,7 +553,7 @@ function render() {
           ? 'JR 西日本依當前區間推演，停靠與時間僅供模擬。'
           : '使用當前時間及當日班表，北捷依近期進站資料推演，最多轉乘兩次。') +
       (jp ? '' : ' 票價為距離試算。') +
-      '穩健轉乘優先保留足夠步行與誤差緩衝的班次，再依抵達時間排序。缺少誤差資料時每班預留 90 秒。</p><div id="plans">' +
+      '穩健轉乘優先避開公告區段，再比較轉乘緩衝及抵達時間。缺少誤差資料時每班預留 90 秒。</p><div id="plans">' +
       planHTML +
       '</div>'
   }
@@ -561,7 +577,9 @@ function render() {
               '</b> → ' +
               name(t.calls.at(-1)[0]) +
               delay(t) +
-              '</div><p class="mono">' +
+              '</div>' +
+              noticeLabel(route.notices?.forTrain(t).all) +
+              '<p class="mono">' +
               hh(a) +
               ' / ' +
               hh(d) +
@@ -574,6 +592,7 @@ function render() {
   if (tab === 3) {
     const path = net.lines[line || lines()[0]] || []
     el.innerHTML =
+      noticeCard() +
       select('line', lines(), line) +
       group('沿線車站', path.length + ' 站') +
       path
@@ -645,6 +664,7 @@ function render() {
   if (tab === 5) el.innerHTML = controls()
   if (tab === 6)
     el.innerHTML =
+      noticeCard() +
       tokyoCard() +
       riskCard() +
       metroCard() +
@@ -693,12 +713,71 @@ function matches(v) {
       t.calls.some(([s]) => net.stops[s].name.replaceAll('台', '臺').includes(q)))
   )
 }
+function rideNotices(t, leg) {
+  if (!t || !leg || !route.notices) return null
+  const info = route.notices.forTrain(t)
+  const i = t.calls.findIndex(
+    (c) => c[0] === leg.origin && (leg.boardingSequence == null || c[3] === leg.boardingSequence),
+  )
+  const j = t.calls.findIndex(
+    (c, k) => k >= i && c[0] === leg.s && (leg.arrivalSequence == null || c[3] === leg.arrivalSequence),
+  )
+  return { cancelled: info.cancelled, items: info.segment(Math.max(0, i), j < 0 ? t.calls.length - 1 : j) }
+}
+function noticeLabel(items) {
+  return items?.length
+    ? '<small class="warn service-note">' +
+        esc([...new Set(items.map((a) => a.title))].join(' · ')) +
+        '</small>'
+    : ''
+}
+function noticeCard() {
+  const info = data?.notices
+  if (!info || w) return ''
+  const provider = tokyo ? '東京都營' : '台鐵'
+  const url = tokyo
+    ? 'https://www.kotsu.metro.tokyo.jp/'
+    : 'https://www.railway.gov.tw/tra-tip-web/tip/tip007/tip711/blockList'
+  return card(
+    '<div class="between"><h3>' +
+      provider +
+      ' · 營運公告</h3><a class="notice-source" href="' +
+      url +
+      '" target="_blank" rel="noopener noreferrer">官方網站 ↗</a></div>' +
+      (info.unavailable
+        ? '<p>未取得此時段的有效公告，請查閱官方網站。</p>'
+        : group(
+            (live ? '最近讀取' : '歷史紀錄') + (info.issue ? ' · 更新失敗' : ''),
+            hh(localTime(info.received, jp)),
+          ) +
+          (info.items.length
+            ? info.items
+                .map(
+                  (a) =>
+                    '<div class="notice-item"><b>' + esc(a.title) + '</b><p>' + esc(a.text) + '</p></div>',
+                )
+                .join('') +
+              (route.notices?.paths.length || route.notices?.stations.length
+                ? btn('noticeMap', '地圖查看公告範圍', 'full') +
+                  '<p>虛線或圓點標示公告範圍。區間不明時標示整條路線，實際受影響班次請查閱公告。</p>'
+                : '<p>無法定位公告範圍，請查閱官方網站。</p>')
+            : '<p>' +
+              (info.count ? info.count + ' 組路線 · ' : '') +
+              '未見生效公告。個別列車仍可能誤點。</p>')),
+  )
+}
+function alertButton() {
+  return route.notices
+    ? btn('notices', '營運公告 · ' + route.notices.items.length + ' 則　查看範圍', 'full notice-btn')
+    : ''
+}
 function radarList() {
   const el = $('#radarList')
   if (!el) return
   const center = view.map.getCenter().toArray()
   const items = list.filter(matches).sort((a, b) => distance(a.p, center) - distance(b.p, center))
   el.innerHTML =
+    alertButton() +
     group('運行中列車', items.length + ' 班 · 依距離排序') +
     (items
       .map(({ t, a, b, speed }) =>
@@ -743,7 +822,8 @@ function plan() {
   if (sort === '最低估價') results.sort((a, b) => a.price - b.price)
   options = results.slice(0, 10)
   planHTML =
-    options
+    alertButton() +
+    (options
       .map((r, index) =>
         card(
           '<div class="between"><b>' +
@@ -777,6 +857,7 @@ function plan() {
                   platformName(l.s) +
                   '</p>' +
                   transferNote(l.connection) +
+                  noticeLabel(l.notices) +
                   '</div>',
               )
               .join('') +
@@ -784,7 +865,7 @@ function plan() {
             btn('track', '地圖與到站提醒', 'full', index),
         ),
       )
-      .join('') || empty('此時間無可用班次')
+      .join('') || empty('此時間無可用班次'))
   $('#plans').innerHTML = planHTML
 }
 function detail() {
@@ -809,6 +890,7 @@ function detail() {
     ico(ArrowRight) +
     name(b) +
     '</div><div id="telemetry"></div>' +
+    noticeLabel(route.notices?.forTrain(t).all) +
     row(
       btn('follow', '追蹤', '', 'follow'),
       btn('follow', '車頭', '', 'cab'),
@@ -1141,7 +1223,9 @@ function refresh(fraction = 0) {
   view.lighting((now / 3600) % 24, w?.flags.weather)
   list = w
     ? positions(w, route, core, fraction)
-    : trips.map((t) => locate(t, now, route, core)).filter(Boolean)
+    : trips
+        .map((t) => (route.notices?.forTrain(t).cancelled ? null : locate(t, now, route, core)))
+        .filter(Boolean)
   view.show(
     list.filter((v) => matches(v) || v.t.id === selected),
     selected,
@@ -1257,6 +1341,17 @@ document.addEventListener('click', async (e) => {
   if (act === 'track') trackPlan(+id)
   if (act === 'switchConnection') switchConnection()
   if (act === 'untrack') stopJourney()
+  if (act === 'notices') {
+    openTab(3)
+    $('#panel').scrollTop = 0
+  }
+  if (act === 'noticeMap' && route.notices) {
+    clear()
+    view.fitPaths([
+      ...route.notices.paths.map((x) => x.points),
+      ...route.notices.stations.map((x) => [x.point]),
+    ])
+  }
   if (act === 'swap') {
     ;[from, to] = [to, from]
     planHTML = ''

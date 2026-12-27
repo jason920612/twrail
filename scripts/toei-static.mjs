@@ -11,6 +11,7 @@ export function readFeed(bytes) {
       r.route_id,
       {
         line: '都營 · ' + r.route_long_name,
+        routeType: +r.route_type,
         color: '#' + (r.route_color || (+r.route_id === 5 ? 'e66ca6' : '5ad597')),
       },
     ]),
@@ -38,6 +39,7 @@ export function readFeed(bytes) {
         id: 'T·' + id,
         service: t.service_id,
         number,
+        direction: t.direction_id === '' ? null : +t.direction_id,
         toei: true,
         ...routes[t.route_id],
         kind:

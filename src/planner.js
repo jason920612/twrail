@@ -48,7 +48,8 @@ function retain(labels, station, item, robust) {
   const dominates = (a, b) =>
     a.arrival <= b.arrival &&
     a.price <= b.price &&
-    (!robust || (a.deficit <= b.deficit && a.arrival + a.late <= b.arrival + b.late))
+    (!robust ||
+      (a.exposure <= b.exposure && a.deficit <= b.deficit && a.arrival + a.late <= b.arrival + b.late))
   if (list.some((x) => dominates(x, item))) return
   labels.set(station, [...list.filter((x) => !dominates(item, x)), item])
 }
@@ -59,12 +60,19 @@ export function plans(trains, from, to, now, route, core, walk = 300, robust = f
   if (destinations.has(from)) return []
   const results = new Map(),
     distances = new Map()
-  let state = new Map([[from, [{ arrival: now, legs: [], price: 0, deficit: 0, late: 0 }]]])
-  const better = (a, b) => (robust && a.deficit !== b.deficit ? a.deficit < b.deficit : a.price < b.price)
+  let state = new Map([[from, [{ arrival: now, legs: [], price: 0, deficit: 0, late: 0, exposure: 0 }]]])
+  const better = (a, b) =>
+    robust && a.exposure !== b.exposure
+      ? a.exposure < b.exposure
+      : robust && a.deficit !== b.deficit
+        ? a.deficit < b.deficit
+        : a.price < b.price
   for (let round = 0; round < 3; round++) {
     const next = new Map()
     for (const t of trains) {
       if (t.calls.at(-1)[1] < now) continue
+      const info = route.notices?.forTrain(t)
+      if (info?.cancelled) continue
       const boards = []
       let km = distances.get(t)
       if (!km) {
@@ -89,7 +97,10 @@ export function plans(trains, from, to, now, route, core, walk = 300, robust = f
                 : priceFor(t, origin, s, route, km[index] - board.km)
             const price = prev.price + (fare || 0)
             const deficit = board.deficit
-            if (best && !better({ price, deficit }, best)) continue
+            const notices = info?.segment(board.index, index)
+            const exposure =
+              notices?.reduce((level, item) => Math.max(level, item.level), prev.exposure) ?? prev.exposure
+            if (best && !better({ price, deficit, exposure }, best)) continue
             const late = timingBuffer(t, index)
             const leg = {
               id: t.id,
@@ -108,6 +119,7 @@ export function plans(trains, from, to, now, route, core, walk = 300, robust = f
               startZone,
               totalFare,
               late,
+              notices,
               early: board.early,
               connection: board.connection,
               chance: round
@@ -118,7 +130,7 @@ export function plans(trains, from, to, now, route, core, walk = 300, robust = f
                   )
                 : 100,
             }
-            best = { arrival: arr, price, late, deficit, legs: [...prev.legs, leg] }
+            best = { arrival: arr, price, late, deficit, exposure, legs: [...prev.legs, leg] }
           }
           if (best) {
             if (destinations.has(s)) {
@@ -163,6 +175,7 @@ export function plans(trains, from, to, now, route, core, walk = 300, robust = f
   }
   return [...unique.values()].sort(
     (a, b) =>
+      (robust ? a.exposure - b.exposure : 0) ||
       (robust ? a.deficit - b.deficit : 0) ||
       a.arrival - b.arrival ||
       a.legs.length - b.legs.length ||
