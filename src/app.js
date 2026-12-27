@@ -1111,6 +1111,7 @@ function detail() {
         (t.window.directSamples || t.window.samples) +
         ' 筆'
       : '') +
+    (!w && t.approachShift ? '<br>仍在站間 · 已含續報修正 +' + t.approachShift + ' 秒，依原時間候車' : '') +
     (t.prediction
       ? '<br>推測下一個回報站 ' +
         name(t.prediction.station) +
@@ -2368,6 +2369,22 @@ function jrCard() {
           group('系統實際採用', metric(c.selected)) +
           group('採用結果 P95', c.selected.p95 + ' 秒') +
           compareStation('改採同路段中位數 · 原預測 → 採用結果', c.direct) +
+          (c.recheck || s.rechecks
+            ? '<details><summary>接近到站時仍在站間 · ' +
+              (c.recheck?.n ?? 0) +
+              ' 筆</summary>' +
+              (s.rechecks
+                ? group(
+                    '累計核對 / 未配對 / 等待',
+                    s.rechecks.matched + ' / ' + s.rechecks.unmatched + ' / ' + s.rechecks.pending + ' 筆',
+                  )
+                : '') +
+              (c.recheck
+                ? group('收件時預估已過 / 採用修正', c.recheck.expired + ' / ' + c.recheck.used + ' 筆')
+                : '') +
+              compareStation('續報時原預測 → 修正結果', c.recheck) +
+              '<p>每段只核對一次後續回報，另計於首次預測之外。採用修正時仍依較早的時間候車。</p></details>'
+            : '') +
           (c.switched
             ? '<small>改採同路段加權 · ' +
               c.switched.n +

@@ -6,6 +6,7 @@ const sample = (xs, x) => {
   if (xs.length > 61) xs.shift()
 }
 const empty = () => ({ n: 0, baseline: 0, candidate: 0, miss: 0, trialMiss: 0, errors: [] })
+export const newApproach = () => ({ durations: [], pair: empty() })
 // Check whether the undocumented field behaves like a state transition
 // timestamp. Missing stamps and changed routes cannot confirm that hypothesis.
 export function inspectClocks(state, snap) {
@@ -113,6 +114,63 @@ export function clockTrial(state, row, p, metres, core) {
     samples: local.length,
   }
 }
+function addPair(g, a, b, core) {
+  g.errors.push([a, b])
+  if (g.errors.length > 200) {
+    const [oldA, oldB] = g.errors.shift()
+    g.baseline -= oldA
+    g.candidate -= oldB
+    g.miss -= Number(!core.onTarget(oldA))
+    g.trialMiss -= Number(!core.onTarget(oldB))
+  }
+  g.n = g.errors.length
+  g.baseline += a
+  g.candidate += b
+  g.miss += Number(!core.onTarget(a))
+  g.trialMiss += Number(!core.onTarget(b))
+}
+// A later, continuous moving report can invalidate the live ETA. Keep
+// one additional forecast per approach without replacing the first lock.
+export function recheckApproach(state, p, row, trip, issued, route, core) {
+  const c = p.clock,
+    w = p.window,
+    at = row.at
+  if (
+    !c ||
+    c.invalid ||
+    !w.applied ||
+    p.recheck ||
+    row.station ||
+    !Number.isSafeInteger(at) ||
+    at <= p.last ||
+    issued < at ||
+    issued - at > 15000 ||
+    issued <= p.issued
+  )
+    return
+  const midnight = at - ((at + 32400000) % 86400000)
+  const dep = w.clockStart ? Math.round(w.clockStart / 1000) : midnight / 1000 + trip.calls[0][2]
+  const metres = Math.max(1, Math.min(100000, Math.ceil(route(p.from, p.to).len)))
+  const base = Math.max(
+    w.expected,
+    1000 * (Math.ceil(at / 1000) + 2),
+    1000 * (dep + core.runFloor(metres, 360)),
+  )
+  if (base > issued + 15000) return
+  const m = (state.clock.approach ??= newApproach())
+  const xs = m.durations.slice().sort((a, b) => a - b)
+  const r = (p.recheck = { at, issued, base, expected: base })
+  if (xs.length < 12) return
+  const remaining = core.approachRemaining(xs[(xs.length - 1) >> 1], xs[xs.length >> 1])
+  const trial = 1000 * Math.max(Math.round(at / 1000) + remaining, Math.ceil(issued / 1000) + 2)
+  if (trial <= base) return
+  r.trial = trial
+  const g = m.pair
+  if (g.n >= 20 && g.candidate < g.baseline && g.trialMiss <= g.miss) {
+    r.expected = trial
+    p.window = { ...w, recheck: { at, expected: trial, samples: xs.length } }
+  }
+}
 export function scoreClock(state, p, row, core) {
   const c = p.clock
   if (!c || c.invalid || row.line !== c.line) return
@@ -150,22 +208,23 @@ export function scoreClock(state, p, row, core) {
     const g = (groups[c.bucket] ??= empty())
     const a = Math.abs(c.weighted - stamp),
       b = Math.abs(c.direct - stamp)
-    g.errors.push([a, b])
-    if (g.errors.length > 200) {
-      const [oldA, oldB] = g.errors.shift()
-      g.baseline -= oldA
-      g.candidate -= oldB
-      g.miss -= Number(!core.onTarget(oldA))
-      g.trialMiss -= Number(!core.onTarget(oldB))
-    }
-    g.n = g.errors.length
-    g.baseline += a
-    g.candidate += b
-    g.miss += Number(!core.onTarget(a))
-    g.trialMiss += Number(!core.onTarget(b))
+    addPair(g, a, b, core)
     result.weighted = a
     result.direct = b
     result.usedDirect = c.candidate === c.direct
+  }
+  const r = p.recheck
+  if (r && stamp > r.issued && stamp - r.at <= 1800000) {
+    const m = state.clock.approach
+    sample(m.durations, stamp - r.at)
+    const base = Math.abs(r.base - stamp)
+    if (r.trial) addPair(m.pair, base, Math.abs(r.trial - stamp), core)
+    result.recheck = {
+      base,
+      selected: Math.abs(r.expected - stamp),
+      used: r.expected !== r.base,
+      expired: r.base <= r.issued,
+    }
   }
   // Older in-flight forecasts have no matched challenger. Compare only
   // forecasts that disagree so identical predictions cannot open the gate.
@@ -197,6 +256,16 @@ export function clockStats(history, checks) {
   const ahead = rows.filter((x) => x.lead >= 60000 && x.lead <= 300000)
   const switched = rows.filter((x) => x.switched)
   const direct = rows.filter((x) => x.usedDirect)
+  const updates = rows.flatMap((x) => (x.recheck ? [x.recheck] : []))
+  const recheck = updates.length
+    ? {
+        n: updates.length,
+        used: updates.filter((x) => x.used).length,
+        expired: updates.filter((x) => x.expired).length,
+        base: report('base', updates),
+        selected: report('selected', updates),
+      }
+    : null
   const original = (set) =>
     report(
       'error',
@@ -204,6 +273,7 @@ export function clockStats(history, checks) {
     )
   return {
     n,
+    recheck,
     original: original(rows),
     switched: switched.length
       ? {

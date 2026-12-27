@@ -162,3 +162,73 @@ test('JR section weighting requires twelve prior disagreements, lower error and 
     assert.equal(windowStats(saved).clock.switched?.n ?? 0, Number(use))
   }
 })
+
+test('One JR repeat near arrival revises live motion but preserves the first score and boarding time', () => {
+  assert.equal(core.approachRemaining(100, 100), 2)
+  assert.equal(core.approachRemaining(17000, 18000), 18)
+  assert.equal(core.approachRemaining(60000, 1200000), 60)
+  const state = newWindows()
+  for (let i = 0; i < 12; i++) finish(state, begin(state, i))
+  const initial = begin(state, 12)
+  const before = state.pending.R.expected
+  const reference = before - 6000
+  const pair = {
+    n: 20,
+    baseline: 400000,
+    candidate: 0,
+    miss: 20,
+    trialMiss: 0,
+    errors: Array.from({ length: 20 }, () => [20000, 0]),
+  }
+  state.clock.approach = { durations: Array(12).fill(20000), pair }
+  const next = (s, lag = 1000, change = {}) => {
+    const row = { ...initial, at: reference, ...change }
+    delete row.window
+    updateWindows(s, { at: reference, rows: [row] }, [trip], route, core, reference + lag)
+    return row
+  }
+  const cold = structuredClone(state)
+  cold.clock.approach.pair.n = 19
+  assert.equal(next(cold).window.recheck, undefined)
+  const bad = structuredClone(state)
+  bad.clock.approach.pair.trialMiss = 21
+  assert.equal(next(bad).window.recheck, undefined)
+  assert.equal(next(structuredClone(state), 16000).window.recheck, undefined)
+  assert.equal(
+    next(structuredClone(state), 1000, { stateSince: initial.stateSince + 1 }).window.recheck,
+    undefined,
+  )
+  const row = next(state)
+  assert.equal(row.window.recheck.expected, reference + 20000)
+  assert.equal(state.pending.R.expected, before)
+  assert.equal(initial.window.recheck, undefined)
+  const saved = JSON.parse(JSON.stringify(state))
+  assert.deepEqual(next(saved).window.recheck, row.window.recheck)
+  const [shown] = buildTrips(
+    { snap: { at: reference, rows: [row] }, model: fresh() },
+    true,
+    net,
+    route,
+    core,
+  )
+  assert.equal(shown.approachShift, 14)
+  assert.equal(shown.calls[1][1], localTime(reference + 20000, true))
+  assert.equal(boardingDeadline(shown, 1), localTime(before, true) + 30)
+  const at = reference + 60000
+  const snap = {
+    at,
+    rows: [{ ...initial, a: '0416', b: '####', station: '0416', at, stateSince: reference + 20000 }],
+  }
+  updateWindows(saved, snap, [], route, core, at + 1000)
+  updateWindows(saved, snap, [], route, core, at + 1000)
+  assert.equal(saved.history.at(-1).clock.error, 14000)
+  assert.equal(saved.clock.approach.pair.n, 21)
+  const check = windowStats(saved).clock.recheck
+  assert.deepEqual(windowStats(saved).rechecks, { matched: 1, unmatched: 0, pending: 0 })
+  updateWindows(state, { at: reference + 91000, rows: [] }, [], route, core, reference + 92000)
+  assert.deepEqual(windowStats(state).rechecks, { matched: 0, unmatched: 1, pending: 0 })
+  assert.equal(check.n, 1)
+  assert.equal(check.used, 1)
+  assert.equal(check.base.mae, 14)
+  assert.equal(check.selected.mae, 0)
+})

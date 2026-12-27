@@ -370,3 +370,14 @@ fn sectionMedian implements SectionMedian {
     let duration [base,lower,upper] = (base*2+lower+upper+1)/2;
     return [duration,minimum] = duration<minimum ? minimum : duration;
 }
+
+// A new source observation still places the train in the section.
+// Round the sample median in milliseconds and bound the remaining time.
+intent ApproachRemaining<i64>(lower:1..1800000, upper:1..1800000) -> 2..60 {
+    uses [];
+    ensures result == ((lower+upper+1000)/2000<2 ? 2 : ((lower+upper+1000)/2000>60 ? 60 : (lower+upper+1000)/2000));
+}
+fn approachRemaining implements ApproachRemaining {
+    let seconds [lower,upper] = (lower+upper+1000)/2000;
+    return [seconds] = seconds<2 ? 2 : (seconds>60 ? 60 : seconds);
+}

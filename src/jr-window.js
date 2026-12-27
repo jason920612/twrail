@@ -1,7 +1,7 @@
 import { newStationSpans, updateStationSpans, stationStats } from './jr-station.js'
 import { cdf } from './interval-runtime.js'
 import { expressShift } from './jr-service.js'
-import { clockTrial, scoreClock, clockStats, inspectClocks } from './jr-clock.js'
+import { clockTrial, scoreClock, clockStats, inspectClocks, recheckApproach } from './jr-clock.js'
 
 // A JR position report bounds a state transition, not a measured arrival.
 // Keep one immutable forecast per continuous approach, keyed by train.
@@ -35,6 +35,12 @@ function estimate(group, interpolate = true) {
   }
   return 0
 }
+function closeRecheck(state, p, matched = false) {
+  if (!p.recheck) return
+  const counts = (state.rechecks ??= { matched: 0, unmatched: 0 })
+  if (matched) counts.matched++
+  else counts.unmatched++
+}
 function score(state, p, end, core, row) {
   const g = state.groups[p.key]
   const left = p.last - p.at,
@@ -45,6 +51,7 @@ function score(state, p, end, core, row) {
     error = loss(p.expected)
   const worst = Math.max(Math.abs(p.expected - end), Math.abs(p.expected - p.last))
   const clock = scoreClock(state, p, row, core)
+  closeRecheck(state, p, !!clock?.recheck)
   state.history.push({ at: end, raw, error, width: end - p.last, trial, applied: p.applied, worst, clock })
   g.n++
   g.raw += raw
@@ -113,12 +120,16 @@ export function updateWindows(state, snap, trips, route, core, issued) {
           p.clock.invalid = true
           if (p.clock.applied) p.window = p.fallback
         }
+        recheckApproach(state, p, row, t, issued, route, core)
         p.last = at
         row.window = p.window
         continue
       }
       if (fresh && row.station === p.to && at > p.issued) completed.push([p, at, row])
-      else state.unmatched++
+      else {
+        state.unmatched++
+        closeRecheck(state, p)
+      }
       delete state.pending[row.id]
     }
     if (
@@ -202,6 +213,7 @@ export function updateWindows(state, snap, trips, route, core, issued) {
   for (const [id, p] of Object.entries(state.pending))
     if (snap.at - p.last > 90000) {
       state.unmatched++
+      closeRecheck(state, p)
       delete state.pending[id]
     }
   state.history = state.history.slice(-10000)
@@ -218,6 +230,9 @@ export function windowStats(state) {
     n,
     stations: stationStats(state.stations),
     clock: clockStats(h, state.clockChecks),
+    rechecks: state.rechecks
+      ? { ...state.rechecks, pending: Object.values(state.pending).filter((p) => p.recheck).length }
+      : undefined,
     seeded: state.seeded ?? 0,
     inside,
     uncertain: n - inside - outside,

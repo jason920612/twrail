@@ -38,7 +38,8 @@ export function passengerArrival(t, index) {
 export function boardingDeadline(t, index) {
   const departure = t.calls[index][2]
   if (t.startForecast) return Math.min(departure, t.startForecast.deadlines[index])
-  if (index > 0 && t.directShift > 0) return departure - t.directShift
+  if (index > 0 && (t.directShift || t.approachShift))
+    return departure - (t.directShift || 0) - (t.approachShift || 0)
   return index > 0 && t.stationShift > 0 ? departure - t.stationShift : departure
 }
 export function passedStop(t, call, index) {
