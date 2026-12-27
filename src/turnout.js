@@ -1,3 +1,4 @@
+import { trainPath } from './tracks.js'
 import { distance, point } from './engine.js'
 import { consistLength } from './fleet.js'
 import { trainLabel } from './train-identity.js'
@@ -118,7 +119,7 @@ export function switchTrack(w, t, route, core, side) {
   if (!c || c.done) return '列車尚未運行'
   const a = t.calls[c.i][0],
     b = t.calls[c.i + 1][0]
-  const base = route(a, b, t.coast, t.line)
+  const base = trainPath(t, route, c.i)
   if (c.turnout) {
     const active = turnoutState(switchedPath(base, c.turnout, core), c.d, c.turnout)
     if (active && !active.canCancel) return '進路已鎖定，請等車尾離開道岔'
@@ -136,7 +137,7 @@ export function switchTrack(w, t, route, core, side) {
   for (const other of w.trips) {
     const car = w.cars[other.id]
     if (!car || car.done || other.id === t.id || (!car.d && !car.turnout)) continue
-    const path = route(other.calls[car.i][0], other.calls[car.i + 1][0], other.coast, other.line)
+    const path = trainPath(other, route, car.i)
     if (physical(path).some((k) => blocks.has(k))) return trainLabel(other) + ' 正在占用這段軌道'
   }
   delete c.clearedLoop

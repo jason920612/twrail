@@ -29,6 +29,7 @@
     "gtfs-realtime-bindings": "^2.2.0",
     "lucide": "^1.96.0",
     "maplibre-gl": "^5.24.2",
+    "pmtiles": "^4.5.0",
     "three": "^0.180.0"
   },
   "devDependencies": {

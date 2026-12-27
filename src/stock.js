@@ -5,7 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
 // Body dimensions in metres. Body and glazing share the same rounded
 // cross-section so that the windscreen follows the taper into the nose.
-function carGeometry(spec, cab, tail, night) {
+function carGeometry(spec, cab, tail, night, gauge) {
   const { pitch, width, roof, paint, line, nose } = spec
   const h = pitch / 2 - 0.17,
     half = width / 2,
@@ -118,7 +118,10 @@ function carGeometry(spec, cab, tail, night) {
     box(x, 0, 0.98, 3.1, 2.45, 0.7, 0x202b36)
     for (const dx of [-0.92, 0.92])
       for (const side of [-1, 1])
-        add(new T.CylinderGeometry(0.39, 0.39, 0.2, 12).translate(x + dx, side * 0.8, 0.84), 0x0e1d2e)
+        add(
+          new T.CylinderGeometry(0.39, 0.39, 0.2, 12).translate(x + dx, (side * gauge) / 2, 0.85),
+          0x0e1d2e,
+        )
   }
   if (!cab) {
     for (const x of [-pitch * 0.25, pitch * 0.25]) box(x, 0, roof + 0.15, 3, 1.9, 0.31, 0x8d9ba5)
@@ -141,10 +144,12 @@ export function rollingStock(scene) {
   const batches = new Map(),
     obj = new T.Object3D()
   const material = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide })
-  function addCar(key, variant, spec, cab, tail, night, x, y, z, angle, slope) {
+  function addCar(key, variant, spec, cab, tail, night, gauge, x, y, z, angle, slope) {
     if (!batches.has(key)) {
       const batch = new T.InstancedMesh(
-        fleet[variant] ? coach(variant, cab, tail, night) : carGeometry(spec, cab, tail, night),
+        fleet[variant]
+          ? coach(variant, cab, tail, night, gauge)
+          : carGeometry(spec, cab, tail, night, gauge),
         material,
         1024,
       )
@@ -165,6 +170,7 @@ export function rollingStock(scene) {
     for (const v of poses) {
       const { t, sample } = v,
         { variant, spec } = stockSpec(t)
+      const gauge = (v.path?.track?.gauge || (t.hsr || t.metro ? 1435 : 1067)) / 1000
       const z = (styles[v.a + '-' + v.b] || styles[v.b + '-' + v.a]) === '高架' ? 7 : 0
       const n = Math.min(20, t.cars || 8)
       for (let i = 0; i < n; i++) {
@@ -186,12 +192,13 @@ export function rollingStock(scene) {
         if (Math.hypot(y - w, x - u) < 1) continue
         const angle = Math.atan2(y - w, x - u) + (tail ? Math.PI : 0)
         addCar(
-          [variant, cab, tail, night].join(),
+          [variant, cab, tail, night, gauge].join(),
           variant,
           spec,
           cab,
           tail,
           night,
+          gauge,
           (x + u) / 2,
           (y + w) / 2,
           z + (h1 + h2) / 2,

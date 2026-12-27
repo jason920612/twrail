@@ -3,7 +3,7 @@ import { fleet } from './fleet.js'
 
 // All geometry shares a local frame: +X toward the driving end, +Z up.
 // Body, cab glass, marker lights and stripes use the same surface functions.
-export function coach(key, cab = true, tail = false, night = false) {
+export function coach(key, cab = true, tail = false, night = false, gauge = 1.067) {
   const spec = fleet[key],
     { width, roof, paint, stripe, fast, doors } = spec
   const half = width / 2,
@@ -280,9 +280,9 @@ export function coach(key, cab = true, tail = false, night = false) {
     if (fast) box(x, 0, 1.04, 3.28, width * 0.83, 0.49, lower)
     for (const side of [-1, 1])
       for (const dx of [-0.94, 0.94]) {
-        const wheel = (u, v) => [u, side * 1.234, v]
-        disc(wheel, x + dx, 0.78, 0.4, 0.4, black)
-        disc((u, v) => [u, side * 1.245, v], x + dx, 0.78, 0.225, 0.225, metal, 8)
+        const wheel = (u, v) => [u, side * (gauge / 2 + 0.06), v]
+        disc(wheel, x + dx, 0.855, 0.4, 0.4, black)
+        disc((u, v) => [u, side * (gauge / 2 + 0.075), v], x + dx, 0.855, 0.225, 0.225, metal, 8)
       }
   }
   if (!fast)

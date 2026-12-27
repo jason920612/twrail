@@ -1,3 +1,4 @@
+import { attachTracks, readTracks, regionalTracks } from './tracks.js'
 import { switchTrack, prepareTurnout, turnoutState } from './turnout.js'
 import { trainIdentity, matchesTrain, trainLabel } from './train-identity.js'
 import { consistLength, fleet, referenceType } from './fleet.js'
@@ -86,6 +87,7 @@ let focusPoint,
   area = 'tw',
   pref = 13
 const national = () => area === 'nation' && !w
+let regionalLayout, nationwideLayout
 let original,
   net,
   route,
@@ -393,8 +395,10 @@ function setNet(n) {
   view.notices(null)
   net = n
   route = geometry(n)
+  const layout = n.families ? nationwideLayout : regionalLayout
+  attachTracks(route, n, layout, core)
   if (w?.tokyo) route.toeiFares = w.fares
-  view.setNet(n)
+  view.setNet(n, layout)
 }
 function region(value) {
   area = value
@@ -673,7 +677,7 @@ function render() {
       for (const [i, call] of t.calls.entries()) {
         const [s, a, d] = call
         if (s === station && d >= now && !passedStop(t, call, i))
-          board.push({ t, a, d, deadline: boardingDeadline(t, i) })
+          board.push({ t, i, a, d, deadline: boardingDeadline(t, i) })
       }
     el.innerHTML =
       choose('station', station) +
@@ -692,7 +696,7 @@ function render() {
       (board
         .sort((a, b) => a.d - b.d)
         .slice(0, 30)
-        .map(({ t, a, d, deadline }) =>
+        .map(({ t, i, a, d, deadline }) =>
           card(
             '<div class="between">' +
               badge(t) +
@@ -712,7 +716,7 @@ function render() {
                   ? '<br>已過建議上車時間，請確認月台資訊'
                   : '<br>請於 ' + hh(deadline) + ' 前到月台'
                 : '') +
-              (w ? ' · ' + (w.platform[t.id] || 1) + ' 月台' : '') +
+              boardPlatform(t, i) +
               '</p>',
           ),
         )
@@ -1177,8 +1181,8 @@ function turnoutPanel(v, c) {
     box.dataset.mode = signature
     if (!state) {
       box.innerHTML =
-        '<div class="between"><b>模擬換軌</b><small>' +
-        (c.switchedAt != null ? '已回主線 · 已解鎖' : '主線行駛') +
+        '<div class="between"><b>另建模擬副線</b><small>' +
+        (c.switchedAt != null ? '已回主線 · 已解鎖' : '臨時配置') +
         '</small></div>' +
         row(btn('turnout', '↖ 左側副線', '', '-1'), btn('turnout', '↗ 右側副線', '', '1')) +
         '<small>自動減速至 45 km/h 以下，通過副線後回主線。</small>'
@@ -1266,6 +1270,38 @@ function trialSection(v) {
       }
     }
   }
+}
+function approachDemo(area) {
+  if (w) return
+  if (!regionalLayout) return toast('尚未取得配線圖資')
+  const japan = area === 'jp'
+  const ids = japan ? ['0461', '0408', '0409'] : ['1030', '1040', '1050']
+  const ref = japan ? '5' : '1A'
+  const t = {
+    id: japan ? 'JP05' : 'TW1A',
+    simulation: true,
+    delay: 0,
+    kind: japan ? '普通' : '區間',
+    line: japan ? '西日本旅客鉄道 · JR 京都線' : '國營臺灣鐵路股份有限公司 · 縱貫線北段',
+    cars: japan ? 8 : 10,
+    assigned: { 1: ref },
+    calls: ids.map((s, i) => [s, 36000 + 180 * i, 36025 + 180 * i]),
+  }
+  const check = geometry(original)
+  attachTracks(check, original, regionalLayout, core)
+  const path = check.running(t)[0]
+  if (path.track?.platform !== ref) return toast('本站配線未載入')
+  const first = path.track.branches[0] ?? path.track.switches[0] ?? path.len - 300
+  const start = Math.max(0, Math.min(first - 145, path.len - 370))
+  const next = world((japan ? '高槻' : '樹林') + '進站 · ' + ref, original, [t], 36025, japan, '駕駛體驗')
+  next.area = area
+  next.flags.demand = false
+  enter(next)
+  Object.assign(w.cars[t.id], { d: start, speed: 100 })
+  refresh()
+  pick(t.id, false)
+  followTurnout()
+  $('#detail').scrollTop = 0
 }
 function offerTrial() {
   const v = list.find((x) => x.t.id === selected)
@@ -1367,13 +1403,14 @@ function detail() {
     noticeLabel(route.notices?.forTrain(t).all) +
     row(
       btn('follow', '追蹤', '', 'follow'),
+      btn('follow', '看道岔', '', 'turnout'),
       btn('follow', '賞景', 'primary', 'right'),
       btn('follow', '車頭', '', 'cab'),
       btn('follow', '車窗', '', 'window'),
       btn('follow', '自由', '', ''),
     ) +
     (c
-      ? '<section id="turnout"></section>'
+      ? platformSelect(v) + '<section id="turnout"></section>'
       : btn('trialSwitch', '模擬換軌 · 沙盒試跑', 'full switchTrial')) +
     '<p>' +
     (t.toei && !w
@@ -1524,10 +1561,58 @@ function detail() {
             )
           : '') +
         row(btn('go', '放行'), btn('hold', '延遲 3 分'), btn('remove', '移除')) +
-        btn('repair', '維修列車', 'full') +
-        field('指定月台', select('platform', [1, 2, 3, 4], w.platform[t.id] || 1))
+        btn('repair', '維修列車', 'full')
       : '')
   telemetry()
+}
+function boardPlatform(t, i) {
+  const paths = route.running?.(t)
+  const ref = t.assigned?.[i] || t.platforms?.[t.calls[i][3]]
+  const name = ref || paths?.[i - 1]?.track?.platform || paths?.[i]?.track?.departure
+  return name
+    ? ' · ' +
+        esc(name) +
+        (jp ? ' 番線' : ' 月台') +
+        (t.assigned?.[i] ? '（沙盒指定）' : ref ? '（班表）' : '（推估）')
+    : ''
+}
+function platformSelect(v) {
+  const refs = route.platforms?.(v.path)
+  return refs?.length
+    ? field('下一站月台', select('platform', [['', '自動選路'], ...refs], v.t.assigned?.[v.i + 1] || ''))
+    : ''
+}
+function trackInfo(v) {
+  const plan = v.path.track
+  if (v.path.siding) return '<p>沙盒臨時副線 · 模擬換軌</p>'
+  if (!plan?.mapped) {
+    const scheduled = v.t.platforms?.[v.t.calls[v.i + 1][3]]
+    return '<p>' + (scheduled ? '班表 ' + esc(scheduled) + ' 月台 · ' : '') + '配線不足，沿既有路線推估</p>'
+  }
+  const junction = plan.branches.find((x) => x >= v.d - 10)
+  const ahead = plan.switches.find((x) => x > v.d)
+  const platform = plan.platform
+    ? esc(plan.platform) + (jp ? ' 番線 · ' : ' 月台 · ') + plan.source
+    : plan.requested
+      ? '班表 ' + esc(plan.requested) + ' 月台 · 尚未對應'
+      : '月台未標號'
+  return (
+    '<p>' +
+    name(v.b) +
+    ' ' +
+    platform +
+    '</p><small>' +
+    (plan.all === plan.mapped ? '自動進路' : '部分區段推估') +
+    ' · ' +
+    (junction != null
+      ? junction - v.d < 10
+        ? '正在換軌'
+        : '距換軌 ' + Math.ceil(junction - v.d) + ' m'
+      : ahead
+        ? '前方道岔 ' + Math.ceil(ahead - v.d) + ' m'
+        : '本段通過 ' + plan.switches.length + ' 處道岔') +
+    '</small>'
+  )
 }
 function telemetry() {
   const v = list.find((x) => x.t.id === selected)
@@ -1554,6 +1639,7 @@ function telemetry() {
         hh(frozen?.expected ?? (w ? v.t.calls : v.t.motion || v.t.calls)[v.i + 1][1]),
       ),
     ) +
+    trackInfo(v) +
     (locked
       ? '<p>首次鎖定 ' +
         hh(localTime(locked[0], jp)) +
@@ -1584,7 +1670,7 @@ function telemetry() {
       ? '<small>依 ' + v.t.quantized.rangeSamples[v.i + 1] + ' 筆相近誤點與行程時距回報調整範圍</small>'
       : '') +
     (w
-      ? '<small>載客 ' +
+      ? '<br><small>載客 ' +
         w.cars[selected].people +
         ' 人 · 受損 ' +
         Math.floor(w.cars[selected].wear) +
@@ -1635,6 +1721,10 @@ function controls() {
   if (!w)
     return (
       menu +
+      card(
+        '<h3>進站換軌 · 實際配線</h3><p>使用模擬班次，沿已繪製的道岔進站。可在通過分岔前變更下一站月台。</p>' +
+          row(btn('approach', '樹林 · 1A 月台', '', 'tw'), btn('approach', '高槻 · 5 番線', '', 'jp')),
+      ) +
       card(
         '<h3>從這一刻開始</h3><p>複製目前路網和班次，獨立駕駛、調度或經營。可先選擇歷史時間，再從該時刻建立世界。</p>',
       )
@@ -2044,7 +2134,8 @@ async function back(resetRegion = false) {
     try {
       const res = await fetch('/japan.json')
       if (!res.ok) throw Error('atlas')
-      const n = await res.json()
+      const [n, layout] = await Promise.all([res.json(), readTracks('atlas')])
+      nationwideLayout = layout
       if (ticket !== request) return
       atlas = atlasIndex(n, core)
       atlasNet = n
@@ -2116,10 +2207,11 @@ document.addEventListener('click', async (e) => {
   if (act === 'minus') view.map.zoomOut()
   if (act === 'home') view.fly(net.stops[from].p, 11.9)
   if (act === 'pick') pick(id)
+  if (act === 'approach') approachDemo(id)
   if (act === 'trialSwitch') offerTrial()
   if (act === 'turnout') requestTurnout(+id)
   if (act === 'close') clear()
-  if (act === 'distance') button.textContent = view.scenicDistance() ? '遠景' : '近景'
+  if (act === 'distance') button.textContent = ['近景', '特寫', '遠景'][view.scenicDistance()]
   if (act === 'follow') {
     follow = id
     if (id === 'cab' && w && rate > 1) rate = 1
@@ -2286,6 +2378,7 @@ document.addEventListener('click', async (e) => {
     try {
       const loaded = await readWorld($('#saveList').value)
       if (!loaded) return toast('找不到這個存檔')
+      if (loaded.net.families && !nationwideLayout) nationwideLayout = await readTracks('atlas')
       enter(loaded)
     } catch {
       return toast('無法讀取存檔')
@@ -2534,20 +2627,29 @@ document.addEventListener('change', (e) => {
       if (dataset.rule === 'rival' && e.target.checked) w.nextAI = w.now + 10
     }
     if (id === 'goal') w.goal = +v
-    if (id === 'platform') w.platform[selected] = +v
+    if (id === 'platform') {
+      const train = list.find((x) => x.t.id === selected)?.t
+      if (train) {
+        const error = route.assign(train, w.cars[selected], v)
+        if (error) toast(error)
+        refresh()
+        detail()
+      }
+    }
     if (id === 'fare') w.fare = clamp(Math.round(+v), 0, 5000)
   }
 })
 async function init() {
   render()
   timeline()
-  ;[original, core, saves] = await Promise.all([
+  ;[original, core, saves, regionalLayout] = await Promise.all([
     fetch('/network.json').then((x) => x.json()),
     fetch('/rail.wasm')
       .then((x) => x.arrayBuffer())
       .then((x) => WebAssembly.instantiate(x))
       .then((x) => x.instance.exports),
     savedNames().catch(() => []),
+    regionalTracks(),
   ])
   setNet(original)
   await load()

@@ -1,3 +1,5 @@
+import { consistLength } from './fleet.js'
+import { trainPath } from './tracks.js'
 import { switchedPath, turnoutLocks, turnoutLimit, releaseTurnout } from './turnout.js'
 import { trainLabel } from './train-identity.js'
 import { maxSpeed } from './toei.js'
@@ -49,7 +51,6 @@ export function world(name, net, trips, now, jp, preset, model = fresh()) {
     log: [],
     nextAI: now + 10,
     stats: {},
-    platform: {},
   }
   w.model.last = {}
   for (const key in rules) w.flags[key] = presets[preset].split(' ').includes(key)
@@ -100,7 +101,7 @@ export function positions(w, route, core, fraction = 0, simulation = false) {
     if (c.done) continue
     const a = t.calls[c.i][0],
       b = t.calls[c.i + 1][0]
-    const base = route(a, b, t.coast, t.line)
+    const base = trainPath(t, route, c.i)
     let path = switchedPath(base, c.turnout, core)
     if (!path) {
       // A newly built shortcut may change the route of a saved train.
@@ -158,7 +159,7 @@ export function step(w, route, core) {
       (v.d === 0 && lockedByOther(t, path)) ||
       (v.d === 0 && w.red.includes(a)) ||
       (flags.signals && v.d === 0 && occupied.has(key) && occupied.get(key) !== t.id)
-    const stationKey = b + '-' + (w.platform[t.id] || 1)
+    const stationKey = b + '-' + (path.track?.end ?? 'single')
     const stop =
       block ||
       c.doors ||
@@ -167,12 +168,15 @@ export function step(w, route, core) {
       (!flags.ai && !c.manual && !c.go && c.d === 0)
     const left = path.len - c.d,
       approach = flags.signals && reserved.has(stationKey)
-    const maximum = speedLimit(w, t, c)
+    const braking = core.braking(clamp(c.speed, 0, 1400), 10)
+    const diverging = path.track?.branches?.some(
+      (x) => x >= c.d - consistLength(t, core) - 10 && x <= c.d + braking + 35,
+    )
+    const maximum = Math.min(speedLimit(w, t, c), diverging ? turnoutLimit : Infinity)
     const limit = flags.physics ? curveLimit(path, c.d, maximum, core) : maximum
     c.curve = limit < maximum ? limit : 0
     c.blocked = block
     c.approach = approach
-    const braking = core.braking(clamp(c.speed, 0, 1400), 10)
     const duration = clamp(t.calls[c.i + 1][1] - dep, 1, 14400)
     const m = w.model.sections[t.kind + ':' + a + '-' + b]
     const plan = core.forecast(duration, m?.value || 0, Math.min(100, m?.n || 0), 0)

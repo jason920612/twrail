@@ -1,3 +1,4 @@
+import { trainPath } from './tracks.js'
 import { applyStationSpan, stationMotion } from './jr-station.js'
 import { motionTimes } from './toei.js'
 import { metroLines } from './metro.js'
@@ -64,12 +65,14 @@ export function geometry(net) {
     }
     let p = b,
       points = [net.stops[b].p],
-      sections = []
+      sections = [],
+      edgeKeys = []
     while (prev[p]) {
       const { path, u } = prev[p]
       // A shared station pin may be on a different line than this platform.
       points = sections.length ? path.slice(0, -1).concat(points) : path.slice()
       sections.unshift(u + '-' + p)
+      edgeKeys.unshift(prev[p].edge)
       p = u
     }
     if (p !== a) points.unshift(net.stops[a].p)
@@ -78,7 +81,7 @@ export function geometry(net) {
     const custom = sections.some(
       (k) => net.structures?.[k] || net.structures?.[k.split('-').reverse().join('-')],
     )
-    const path = { points, arc, len: arc.at(-1), sections, custom, customVertices }
+    const path = { points, arc, len: arc.at(-1), sections, edgeKeys, custom, customVertices }
     cache.set(key, path)
     return path
   }
@@ -286,7 +289,7 @@ export function locate(t, now, route, core) {
   while (i < c.length - 2 && now >= c[i + 1][1]) i++
   const [a, , dep] = c[i],
     [b, arr] = c[i + 1],
-    path = route(a, b, t.coast, t.line)
+    path = trainPath(t, route, i)
   if (anchor && anchor.index === c.length - 1 && now < arr)
     return { ...pose(t, route, i, path.len, 0), anchored: true }
   if (anchor && i === anchor.index) {
@@ -325,20 +328,20 @@ export function locate(t, now, route, core) {
 export function pose(t, route, i, d, speed, override) {
   const [a] = t.calls[i],
     [b] = t.calls[i + 1],
-    path = override ?? route(a, b, t.coast, t.line)
+    path = override ?? trainPath(t, route, i)
   function sample(offset) {
     let j = i,
       p = path,
       x = d + offset
     while (x < 0 && j > 0) {
       j--
-      p = route(t.calls[j][0], t.calls[j + 1][0], t.coast, t.line)
+      p = trainPath(t, route, j)
       x += p.len
     }
     while (x > p.len && j < t.calls.length - 2) {
       x -= p.len
       j++
-      p = route(t.calls[j][0], t.calls[j + 1][0], t.coast, t.line)
+      p = trainPath(t, route, j)
     }
     if (x < 0 && p.len > 0) {
       const near = point(p, Math.min(20, p.len))

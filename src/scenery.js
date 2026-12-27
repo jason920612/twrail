@@ -5,7 +5,7 @@ export const aerial = {
     type: 'raster',
     tileSize: 256,
     minzoom: 9,
-    maxzoom: 18,
+    maxzoom: 19,
     bounds: [117.9, 21.3, 122.4, 26.9],
     tiles: ['https://wmts.nlsc.gov.tw/wmts/PHOTO2/default/GoogleMapsCompatible/{z}/{y}/{x}'],
     attribution:
@@ -26,10 +26,10 @@ export const terrainSource = {
   type: 'raster-dem',
   tileSize: 256,
   encoding: 'terrarium',
-  maxzoom: 13,
-  tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+  maxzoom: 14,
+  tiles: ['rail-dem://terrain/{z}/{x}/{y}'],
   attribution:
-    '<a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Terrain © Mapzen et al.</a>',
+    '<a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Terrain © Mapzen et al.</a> · <a href="https://maps.gsi.go.jp/development/ichiran.html">標高タイル加工 · 国土地理院</a>',
 }
 export const sky = {
   'sky-color': '#609ecf',
@@ -63,7 +63,7 @@ export function landscape(v, side, previous, now, core, close = false) {
       ? v.bearing
       : (Math.atan2((q[0] - p[0]) * Math.cos((p[1] * Math.PI) / 180), q[1] - p[1]) * 180) / Math.PI
   const target = heading + (side === 'left' ? -58 : 58)
-  const zoom = core.scenicZoom(speed, cars) / 100 + (close ? 1.25 : 0)
+  const zoom = core.scenicZoom(speed, cars) / 100 + (close === 2 ? 3.93 : close ? 2.3 : 0)
   const reset = !previous || previous.id !== v.t.id || now - previous.at > 1200
   const dt = reset ? 1 : Math.max(1, Math.min(250, Math.round(now - previous.at)))
   const delta = reset ? 0 : Math.round(10 * (((((target - previous.bearing) % 360) + 540) % 360) - 180))
@@ -72,7 +72,7 @@ export function landscape(v, side, previous, now, core, close = false) {
     at: now,
     bearing: reset ? target : previous.bearing + core.scenicPan(delta, dt) / 10,
     zoom: reset ? zoom : previous.zoom + ((zoom - previous.zoom) * dt) / 900,
-    center: v.sample(-Math.min(close ? 50 : 170, cars * 9)),
+    center: v.sample(-Math.min(close === 2 ? 17 : close ? 50 : 170, cars * 9)),
     pitch: 67,
   }
 }

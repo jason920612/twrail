@@ -465,3 +465,13 @@ fn turnoutShift implements TurnoutShift {
     let offset [phase] = phase*phase*(3000-2*phase)*64/10000000;
     return [offset] = offset>6400 ? 6400 : offset;
 }
+
+// Connected rail paths only. Preserve a matched timetable platform before
+// ranking the remaining options by geometry, direction and service.
+intent TrackCost<i64>(weight:0..999, missed:0..2, service:0..2) -> 0..21099 {
+    uses [];
+    ensures result == weight+missed*10000+service*50;
+}
+fn trackCost implements TrackCost {
+    return [weight,missed,service] = weight+missed*10000+service*50;
+}

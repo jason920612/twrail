@@ -18,7 +18,7 @@
 
 匯入軌道時會修剪進站前繞回的路段、銜接同線月台的進出站方向，並以 Codelang 的 railSetback 限制圓弧兩端的長度。平面地圖、3D 鋼軌和車廂沿用同一條修正後的軌跡。日本全國圖優先採用各線月台位置，移除會在岔口掉頭的多餘連線，保留維持路線連通所需的折返。不同線路行經同一對車站時，會採用各自的軌跡。圖資仍為近似值。展示車在需要大幅折返的車站分段運行，站間折返尚未模擬停車換端。已存沙盒沿用存檔時的路網。
 
-3D 實景按視野載入[臺灣國土測繪中心 PHOTO2](https://maps.nlsc.gov.tw/S09SOA/pro/Wmts_ajax_spec.jsp)及[日本國土地理院全國最新写真](https://maps.gsi.go.jp/development/ichiran.html)。選列車後按「賞景」開啟 [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) 地形，切換左右側、遠近景。影像年份與清晰度依地點而異，地形無法準確表示橋隧高度。圖磚直接向各提供者載入，沒有影像時保留向量圖，可切換街圖與路網。
+3D 實景按視野載入[臺灣國土測繪中心 PHOTO2](https://maps.nlsc.gov.tw/S09SOA/pro/Wmts_ajax_spec.jsp)及[日本國土地理院全國最新写真](https://maps.gsi.go.jp/development/ichiran.html)。近景和賞景開啟 [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) 地形，切換左右側、遠近景。影像年份與清晰度依地點而異，地形無法準確表示橋隧高度。圖磚直接向各提供者載入，沒有影像時保留向量圖，可切換街圖與路網。
 
 列車詳情中的車模圖鑑可以旋轉、縮放及切換視角。沙盒與全國展示可指定某班車的外觀，不影響運行資料。Codelang 計算鏡頭轉向、縮放及各節車廂沿軌位置，Three.js 負責呈現。見[建模參考與限制](TRAIN-MODELS.md)。
 
@@ -118,7 +118,29 @@ npm start
 
 AI 會比較雙向最多五個區間的短程服務，略過封站、紅燈及已有 AI 班次覆蓋的方向。用 Codelang 計算每分鐘預估收益、排隊人數和發車間隔。模型在到站後更新路段載客率、延誤及損益，調整下次選線、編組、票價及排班時間。最多同時六組車，沒有合適路線時每分鐘重評。取消「AI 公司」後停止新增班次，已上線列車繼續行駛。沙盒狀態和即時模型分開儲存。
 
-### 模擬換軌
+### 自動進路與近景
+
+即時世界與沙盒共用配線。選車後按「看道岔」可跟著車頭觀察進站，按「賞景」後可切換左右側，依序按「近景」和「特寫」可拉近至前兩節車廂。也可從「沙盒」選樹林 1A 月台或高槻 5 番線，兩個示範都是模擬班次。沙盒可變更下一站月台，已越過分岔或沒有相連出站路線時會拒絕。
+
+- 依 [OpenStreetMap](https://www.openstreetmap.org/copyright) 鐵路節點、月台邊界、停車點、軌距和道岔重建候選路徑。台灣有 369 段，日本動態路網有 721 段，日本全國圖有 9,274 段。部分僅可通過。兩端都有停靠候選的區段分別為 365、667、7,791 段。兩份日本資料有重疊。
+- 都營以營運日、路線及全程站序與時刻唯一配對 [ODPT 列車時刻表](https://ckan.odpt.org/en/dataset/r_train_timetable-toei) 的月台欄位。標示「班表指定」代表表定股道。其他列車以走向、連通和車種推估，參照[台鐵松山站](https://www.railway.gov.tw/tra-tip-web/tip/tip00H/tipH41/viewStaInfo/0990)與 [JR 西日本高槻站](https://eki.jr-odekake.net/premises?id=0610122)的方向和月台資訊。沒有現場轉轍器狀態或臨時調度資料，請依現場公告搭乘。
+- 路徑搜尋只接續共用節點，不跨接平面上相交的線。Codelang 計算候選代價，整趟行程共同選路，通過站可走正線。僅在有標記的道岔且所選路徑比直行路徑更偏轉時顯示換軌。沙盒分岔使用 45 km/h 模擬限速。無法連通時沿原路線推估並平順接回有資料的端點。
+- 近景依 [Overture 建築輪廓](https://docs.overturemaps.org/attribution/) 與 [OpenFreeMap](https://openfreemap.org/) 建模。建物高度優先採用圖資高度、其次用樓層數，缺漏時估算。日本近景優先讀取[國土地理院標高資料](https://maps.gsi.go.jp/development/demtile.html)，空值退回 Mapzen。台灣 PHOTO2 可放大至第 19 級。建築立面、屋頂設備、樹木、雨棚、架線和道床細節為程式建模，參照[樹林月台](https://commons.wikimedia.org/wiki/File:TRA_Shulin_Station_platforms_20160715.jpg)、[南樹林車場](https://commons.wikimedia.org/wiki/File:TRA_South_Shulin_Station_platform_and_Shulin_Marshalling_Yard_20190707.jpg)與[京都線行車實拍](https://commons.wikimedia.org/wiki/File:JR_West_281_series_HA632%2BHA606_in_Kyoto_line.jpg)。未收錄照片，未做逐棟攝影測量。跟車時會隱藏擋住列車的前景建物，自由視角則保留。
+
+#### 重建配線資料
+
+`public/tracks-*.json` 為 © OpenStreetMap contributors 的衍生資料庫，依 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) 提供。使用 Geofabrik 的[台灣](https://download.geofabrik.de/asia/taiwan.html)與[日本](https://download.geofabrik.de/asia/japan.html) 2026-12-26 PBF 快照。將下載檔分別存為 `local/rail-source/taiwan.osm.pbf` 及 `local/rail-source/japan.osm.pbf`，在專案根目錄執行以下命令。網站直接讀取已建好的 JSON，不耗用 TDX 配額。
+
+```sh
+python -m pip install osmium "shapely>=2"
+python scripts/extract-rail.py taiwan
+python scripts/extract-rail.py japan
+python scripts/track-layout.py taiwan network
+python scripts/track-layout.py japan network
+python scripts/track-layout.py japan japan
+```
+
+### 沙盒臨時副線
 
 選列車後按「模擬換軌 · 沙盒試跑」，確認試跑站間，選左側或右側副線。試跑使用獨立沙盒，只複製該列車的識別與車型，從可用區間開始。換軌完成會暫停，可繼續駕駛或切回原本的世界。在一般沙盒也能直接從列車詳情下達換軌指令，接近道岔後就不能取消。
 

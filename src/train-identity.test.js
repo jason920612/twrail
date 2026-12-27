@@ -35,7 +35,7 @@ test('Tokyo joins require unique trips in both feeds, day, line and every timed 
     'odpt:trainTimetableObject': [
       { 'odpt:departureStation': 'a', 'odpt:departureTime': '23:57' },
       { 'odpt:arrivalStation': 'b', 'odpt:departureTime': '00:01' },
-      { 'odpt:arrivalStation': 'c', 'odpt:arrivalTime': '00:04' },
+      { 'odpt:arrivalStation': 'c', 'odpt:arrivalTime': '00:04', 'odpt:platformNumber': '2' },
     ],
   }
   const stations = ['a', 'b', 'c'].map((x) => ({ 'owl:sameAs': x, 'odpt:stationCode': 'A-' + x }))
@@ -46,7 +46,7 @@ test('Tokyo joins require unique trips in both feeds, day, line and every timed 
     calls: [
       ['JTa', 86220, 86220],
       ['JTb', 86445, 86460],
-      ['JTc', 86640, 86640],
+      ['JTc', 86640, 86640, 5],
     ],
   }
   const feed = {
@@ -65,7 +65,9 @@ test('Tokyo joins require unique trips in both feeds, day, line and every timed 
     stations: ['a', 'b', 'c'].map((x) => ({ stop_id: x, stop_code: 'A-' + x })),
     trips: [trip],
   }
-  assert.deepEqual(matchNumbers(feed, stations, [row]), { 'T·333': '005T' })
+  const platforms = {}
+  assert.deepEqual(matchNumbers(feed, stations, [row], platforms), { 'T·333': '005T' })
+  assert.deepEqual(platforms, { 'T·333': { 5: '2' } })
   for (const change of [
     { 'odpt:calendar': 'odpt.Calendar:Holiday' },
     { 'odpt:railway': 'odpt.Railway:Toei.Mita' },

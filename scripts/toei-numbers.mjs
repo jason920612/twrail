@@ -22,7 +22,7 @@ function unique(map, key, value) {
   if (key) map.set(key, map.has(key) ? null : value)
 }
 
-export function matchNumbers(feed, stations, schedules) {
+export function matchNumbers(feed, stations, schedules, platforms = {}) {
   const codes = new Map(stations.map((s) => [s['owl:sameAs'], s['odpt:stationCode']]))
   const stops = new Map(feed.stations.map((s) => [sid(s.stop_id), s.stop_code]))
   const services = new Map(
@@ -38,11 +38,10 @@ export function matchNumbers(feed, stations, schedules) {
       const [h, m] = /^\d{1,2}:\d{2}$/.test(time) ? time.split(':').map(Number) : []
       return [station, (60 * h + m) % 1440]
     })
-    unique(
-      numbers,
-      signature(row['odpt:railway'], row['odpt:calendar'], calls),
-      row['odpt:trainNumber']?.trim(),
-    )
+    unique(numbers, signature(row['odpt:railway'], row['odpt:calendar'], calls), {
+      number: row['odpt:trainNumber']?.trim(),
+      platforms: row['odpt:trainTimetableObject']?.map((o) => o['odpt:platformNumber']),
+    })
   }
   for (const trip of feed.trips) {
     const railway = railways[trip.number],
@@ -52,10 +51,18 @@ export function matchNumbers(feed, stations, schedules) {
       stops.get(s),
       minute(i === all.length - 1 ? a : d),
     ])
-    unique(trips, signature('odpt.Railway:Toei.' + railway, 'odpt.Calendar:' + service, calls), trip.id)
+    unique(trips, signature('odpt.Railway:Toei.' + railway, 'odpt.Calendar:' + service, calls), trip)
   }
   const result = {}
-  for (const [key, id] of trips) if (id && numbers.get(key)) result[id] = numbers.get(key)
+  for (const [key, trip] of trips) {
+    const entry = numbers.get(key)
+    if (!trip || !entry) continue
+    if (entry.number) result[trip.id] = entry.number
+    entry.platforms.forEach((p, i) => {
+      const seq = trip.calls[i][3]
+      if (seq != null && /^\d{1,2}[AB]?$/.test(p)) (platforms[trip.id] ??= {})[seq] = String(p)
+    })
+  }
   return result
 }
 
@@ -85,7 +92,8 @@ async function download(feed) {
     )
     schedules.push(...groups.flat())
   }
-  return matchNumbers(feed, stations, schedules)
+  const platforms = {}
+  return { numbers: matchNumbers(feed, stations, schedules, platforms), platforms }
 }
 
 let pending,
@@ -94,24 +102,26 @@ let pending,
 export function syncNumbers(feed) {
   if (loaded === feed || pending || Date.now() < retry) return
   const version = [feed.info.feed_version, feed.info.feed_start_date, feed.info.feed_end_date].join('/')
-  const apply = (numbers) => {
+  const apply = (numbers, platforms) => {
+    for (const trip of feed.trips) if (platforms[trip.id]) trip.platforms = platforms[trip.id]
     for (const trip of feed.trips) if (!trip.trainNo && numbers[trip.id]) trip.trainNo = numbers[trip.id]
     loaded = feed
   }
   if (fs.existsSync(cache)) {
     try {
       const saved = JSON.parse(fs.readFileSync(cache))
-      if (saved.version === version && saved.numbers) return apply(saved.numbers)
+      if (saved.version === version && saved.numbers && saved.platforms)
+        return apply(saved.numbers, saved.platforms)
     } catch {
       /* Replace an unreadable cache without delaying live positions. */
     }
   }
   pending = download(feed)
-    .then((numbers) => {
+    .then(({ numbers, platforms }) => {
       if (!Object.keys(numbers).length) throw Error('無法配對都營車次')
-      fs.writeFileSync(cache + '.tmp', JSON.stringify({ version, numbers }))
+      fs.writeFileSync(cache + '.tmp', JSON.stringify({ version, numbers, platforms }))
       fs.renameSync(cache + '.tmp', cache)
-      apply(numbers)
+      apply(numbers, platforms)
     })
     .catch(() => {
       retry = Date.now() + 3600000
