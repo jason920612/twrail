@@ -13,6 +13,7 @@ import { study, distinctUpdates } from '../src/minute-study.js'
 import { normalizeHSR } from '../src/hsr.js'
 import { blankFilter, updateFilter, distinctReports, strategy } from '../src/quantized.js'
 import { lockMethods, methodSummary } from './tra-points.mjs'
+import { lockedMinutes, shadowFor } from './tra-locked.mjs'
 import { newMetroSpans, updateMetroSpans } from '../src/metro-spans.js'
 import { newBlindLive, seedBlindLive, updateBlindLive, blindLiveStats } from './metro-blind-live.mjs'
 import { replayMetroSpans } from './metro-spans.mjs'
@@ -348,13 +349,17 @@ function secondsState(day, trains, when) {
     ),
   )
   let available = 0
+  const batches = []
   for (const line of fs.readFileSync(file, 'utf8').trim().split('\n')) {
     const snap = JSON.parse(line)
     available = Math.max(available, snap.at, snap.received || 0)
-    if (snap.at <= when && (snap.received ?? snap.at) <= when)
+    if (snap.at <= when && (snap.received ?? snap.at) <= when) {
+      batches.push(snap)
       updateFilter(filter, trains, snap, rail, route)
+    }
   }
   if (!historical && available <= when) {
+    filter.lockedMinutes = lockedMinutes(audits.tw, day, trains, batches, rail, route)
     if (date(Date.now()) === day && filter.drift)
       save('local/tra-bands-' + day + '.json', dailyBands(filter.drift))
     filter.available = available
@@ -413,8 +418,10 @@ async function auditPredictions(region) {
       bias: audit.bias,
       trains: jp ? [] : await schedule(day),
     }
+    let shadow
     if (!jp) {
       const filter = secondsState(day, data.trains, now)
+      shadow = shadowFor(data.trains, filter.lockedMinutes)
       data.delayState = filter.trains
       data.startForecasts = filter.starts?.pending
       const issued = Date.now()
@@ -436,7 +443,7 @@ async function auditPredictions(region) {
       data.when = now
     }
     const trains = buildTrips(data, jp, network, route, rail)
-    lockPredictions(audit, trains, Date.now(), midnight, jp ? date(now, 5) : day)
+    lockPredictions(audit, trains, Date.now(), midnight, jp ? date(now, 5) : day, shadow)
   }
   save('local/precision-' + region + '.json', audit)
 }
@@ -736,6 +743,7 @@ export function setup(server) {
         result.startForecasts = filter.starts?.pending
         result.intervalScore = { ...filter.losses, latest: filter.latest, method: strategy(filter.losses) }
         if (liveView) {
+          result.intervalScore.lockedMinutes = filter.lockedMinutes
           result.intervalScore.forward = methodSummary(points)
           result.intervalScore.scaleForward = methodSummary(points.scale ?? {})
         }

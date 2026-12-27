@@ -43,11 +43,14 @@ export function traValidation(audit) {
     recentMiss: recent.length ? recent.filter((h) => !h.ok).length / recent.length : null,
   }
 }
-export function lockPredictions(audit, trips, issued, midnight, day) {
+export function lockPredictions(audit, trips, issued, midnight, day, shadow) {
   for (const t of trips) {
     if (t.metro || t.cancelled || (t.toei && !t.motion)) continue
     const times = t.motion || t.calls
+    const reported =
+      t.quantized?.anchor?.index ?? (t.observed ? t.calls.findIndex((c) => c[0] === t.observed) : -1)
     for (let i = 1; i < times.length; i++) {
+      if (i <= reported || (t.toei && t.calls[i][3] <= t.reportSequence)) continue
       const [station, arrival] = times[i]
       const expected = midnight + arrival * 1000
       const lead = expected - issued
@@ -57,6 +60,8 @@ export function lockPredictions(audit, trips, issued, midnight, day) {
       if (!id || audit.seen[id] || audit.pending[id]) continue
       const group = biasGroup(t, station)
       audit.pending[id] = { issued, expected, group, correction: t.adjustments?.[sequence ?? station] || 0 }
+      const shift = shadow?.(t, i, arrival)
+      if (Number.isInteger(shift)) audit.pending[id].traShadow = shift
       if (t.toei) audit.pending[id].toeiInput = t.realtime ? 'dynamic' : t.tramCarry ? 'carry' : 'schedule'
     }
   }
@@ -87,6 +92,7 @@ export function evaluate(audit, events, now, core) {
       expected: f.expected,
       actual: e.actualMs,
       ...(f.toeiInput ? { toeiInput: f.toeiInput } : {}),
+      ...(f.traShadow != null ? { traShadow: f.traShadow } : {}),
       source: e.source,
       precisionMs: e.precisionMs,
       error,

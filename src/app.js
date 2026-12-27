@@ -2422,6 +2422,27 @@ function jrCard() {
     )
   )
 }
+function lockedMinuteCard(m) {
+  if (!m?.n) return ''
+  const mean = (x) => (x.gap / m.n).toFixed(1)
+  const pair = (a, b) => a + ' → ' + b
+  const f = m.forward
+  return card(
+    '<h3>台鐵 · 鎖定預測與分鐘回報</h3>' +
+      group('今日配對 / 截至最近一批已鎖定', m.n + ' / ' + m.locks + ' 站次') +
+      group('其中回報區間下限距鎖定不足 1 分鐘', m.short + ' 站次') +
+      group('區間外偏差 · 班表 → 鎖定預測', pair(mean(m.base), mean(m.frozen)) + ' 秒') +
+      group('超出 15 秒 · 偏早 / 偏晚', m.frozen.early + ' / ' + m.frozen.late + ' 站次') +
+      '<details><summary>後端校正試算 · 不調整乘車建議</summary>' +
+      group('回放平均偏差 · 原值 → 試算', pair(mean(m.frozen), mean(m.trial)) + ' 秒') +
+      group('超出區間逾 15 秒', pair(m.frozen.miss, m.trial.miss) + ' 站次') +
+      group('其中偏晚逾 15 秒', pair(m.frozen.late, m.trial.late) + ' 站次') +
+      group('即時同步鎖定 · 核對 / 調整', f.n + ' / ' + f.changed + ' 站次') +
+      (f.n ? group('即時超出區間逾 15 秒', pair(f.frozen.miss, f.trial.miss) + ' 站次') : '') +
+      '<p>每次試算只用當時已收到的回報。即時核對另存發表預測時選定的校正量。</p></details>' +
+      '<p>只比較後續回報可配對的停靠站。區間內的偏差記為零，無法由此判定實際到站秒數。</p>',
+  )
+}
 function precisionCard() {
   if (w || !data.precision) return ''
   const p = data.precision
@@ -2456,7 +2477,9 @@ function precisionCard() {
         (p.mae != null ? group('平均絕對誤差', p.mae / 1000 + ' 秒') : '') +
         (p.n ? group('第 95 百分位 / 最大誤差', p.p95 / 1000 + ' / ' + p.max / 1000 + ' 秒') : '') +
         '<p>預測於預估到站前 1 至 5 分鐘鎖定。只有獨立秒級到站紀錄才列入評分。模型推估可能超過 15 秒。</p>',
-    ) + device
+    ) +
+    lockedMinuteCard(data.intervalScore?.lockedMinutes) +
+    device
   )
 }
 
