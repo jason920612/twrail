@@ -1,4 +1,5 @@
 import { trafficAhead, trafficDelay, trafficSample, useTraffic } from './tra-traffic.js'
+import { learnDrift } from './tra-drift.js'
 // Bayes update over seconds. Bin semantics must be explicit: timestamp
 // truncation is known for masked benchmarks, unknown for TDX delay reports.
 export function condition(minute, prior, core, truncateWeight = 500, nonnegative = true) {
@@ -190,6 +191,7 @@ export function updateFilter(filter, trips, snap, core, route) {
   // At the next distinct observation we can test skipping this batch.
   const shadow = {}
   const samples = []
+  const outcomes = []
   const traffic = (losses.traffic ??= {
     n: 0,
     raw: 0,
@@ -252,6 +254,12 @@ export function updateFilter(filter, trips, snap, core, route) {
           traffic.worse += Number(candidate > raw)
         }
         const selected = gap(base + (enabledTraffic ? extra : 0), row.delay)
+        outcomes.push({
+          id: row.id,
+          minute: old.minute,
+          age: (snap.at - old.at) / 60000,
+          miss: Number(selected > 15),
+        })
         losses.selected += selected
         latest.n++
         latest.miss += Number(selected > 15)
@@ -299,6 +307,8 @@ export function updateFilter(filter, trips, snap, core, route) {
       count: (old?.count || 0) + 1,
     }
   }
+  learnDrift(filter, outcomes, core)
+  filter.outcomes = outcomes
   filter.at = snap.at
   filter.shadow = shadow
   for (const [id, state] of Object.entries(filter.trains)) {

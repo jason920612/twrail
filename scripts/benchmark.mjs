@@ -15,6 +15,7 @@ import {
   advance,
 } from '../src/quantized.js'
 import { predicted } from '../src/risk.js'
+import { driftSummary, fleetDecision, seedBands, dailyBands } from '../src/tra-drift.js'
 const core = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync('public/rail.wasm'))).exports
 const load = (file) =>
   fs
@@ -36,6 +37,8 @@ const buckets = { decay: [], carry: [], filtered: [] }
 const traCoverage = { stopsOnly: 0, withPassing: 0, accepted: 0, passing: 0 }
 const sync = {}
 const traffic = {}
+const driftDays = []
+const bandHistory = []
 
 const trials = []
 const records = [],
@@ -52,6 +55,12 @@ for (const file of fs.readdirSync('local').sort()) {
     const state = blankFilter(),
       full = blankFilter(),
       refs = profiles(trips)
+    let last
+    const date = Date.UTC(+match[1].slice(0, 4), +match[1].slice(4, 6) - 1, +match[1].slice(6))
+    seedBands(
+      full,
+      bandHistory.filter((x) => date - x.date <= 6 * 86400000 && x.date < date).map((x) => x.stats),
+    )
     for (const snap of load('local/' + file)) {
       if (snap.at <= state.at) continue
       // Select the observed station from a trajectory forecast from older data only.
@@ -94,12 +103,33 @@ for (const file of fs.readdirSync('local').sort()) {
         for (const k in forecasts) buckets[k].push(forecasts[k] - row.delay * 60)
       }
       updateFilter(state, trips, snap, core)
+      const before = fleetDecision(
+        { used: 0, age: (snap.at - full.at) / 60000, due: false },
+        full,
+        trips,
+        snap.received ?? snap.at,
+        core,
+      )
       updateFilter(full, trips, snap, core, route)
+      if (full.outcomes.length) {
+        const elevated = full.outcomes.filter((x) => before.fleet.perTrain[x.id]?.high)
+        last = {
+          at: snap.at,
+          high: before.fleet.high,
+          active: before.active,
+          matched: elevated.length,
+          miss: elevated.filter((x) => x.miss).length,
+          total: full.latest.n,
+          totalMiss: full.latest.miss,
+        }
+      }
       traCoverage.accepted += full.latest.accepted
       traCoverage.passing += full.latest.passing
     }
     traCoverage.stopsOnly += state.losses?.n || 0
     traCoverage.withPassing += full.losses?.n || 0
+    if (full.drift) driftDays.push({ day: match[1], ...driftSummary(full.drift), last })
+    if (full.drift) bandHistory.push({ date, stats: dailyBands(full.drift) })
     for (const [key, value] of Object.entries(full.losses?.sync || {})) sync[key] = (sync[key] || 0) + value
     for (const [key, value] of Object.entries(full.losses?.traffic || {}))
       traffic[key] = (traffic[key] || 0) + value
@@ -162,6 +192,7 @@ console.log(
       ),
       tdx,
       traCoverage,
+      driftDays,
       traffic: traffic.n
         ? {
             ...traffic,

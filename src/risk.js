@@ -69,7 +69,7 @@ export function assess(state, now, model, core, validation) {
 export function allowed(risk, budget, clock) {
   return !!risk.active && risk.due && risk.used < 48 && clock >= (budget.next || 0)
 }
-export function record(state, snap, decision, comparison) {
+export function record(state, snap, decision, comparison, outcomes = []) {
   if (!snap.rows.length || state.at >= snap.at) return state
   let miss = 0,
     n = 0
@@ -97,6 +97,7 @@ export function record(state, snap, decision, comparison) {
   bin.miss += miss
   bin.minutes += n * decision.age
   bin.n += n
+  const cohort = outcomes.filter((x) => decision.fleet?.perTrain?.[x.id]?.high)
   return {
     at: snap.at,
     delays,
@@ -105,6 +106,11 @@ export function record(state, snap, decision, comparison) {
     last: {
       at: snap.at,
       risk: decision.risk,
+      reason: decision.reason,
+      high: decision.fleet?.high,
+      active: decision.active,
+      cohortN: cohort.length,
+      cohortMiss: cohort.filter((x) => x.miss).length,
       age: decision.age,
       n,
       miss,

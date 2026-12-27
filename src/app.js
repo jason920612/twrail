@@ -882,6 +882,7 @@ function detail() {
   }
   const { t, a, b } = v,
     c = w?.cars[t.id]
+  const drift = !w && data.risk?.fleet?.perTrain?.[t.id]
   $('#detail').dataset.segment = v.a + '-' + v.b
   $('#detail').innerHTML =
     '<div class="between"><h2>' +
@@ -931,6 +932,15 @@ function detail() {
       ? '<br>' + esc(t.line) + ' · 往 ' + esc(t.dest) + ' · 模擬至 ' + name(t.calls.at(-1)[0])
       : '') +
     (t.observed ? ' · 觀測 ' + name(t.observed) : '') +
+    (drift
+      ? '<br>本班偏移風險 ' +
+        Math.round(drift.risk * 100) +
+        '% · ' +
+        drift.age +
+        ' 分鐘前觀測<br>同誤點組 ' +
+        drift.n +
+        ' 筆 · 比對分鐘回報'
+      : '') +
     (!w && t.jrService
       ? '<br>' +
         esc(t.jrService) +
@@ -1726,6 +1736,7 @@ function riskCard() {
   const r = data.risk
   if (!r || jp || w) return ''
   const time = r.last?.at || data.calibrated
+  const fleet = r.fleet
   const status =
     r.used >= 48
       ? '已達今日上限'
@@ -1743,9 +1754,23 @@ function riskCard() {
       stats(stat('偏移風險', Math.round(r.risk * 100) + '%'), stat('自動請求', r.used + ' / 48')) +
       group('後端狀態', status) +
       group('最近觀測', time ? hh(localTime(time, false)) : '無紀錄') +
-      group('校正門檻', Math.round(100 * r.threshold) + '%') +
+      group('全網校正門檻', Math.round(100 * r.threshold) + '%') +
+      (fleet?.validated
+        ? group('高風險班次 / 運行中', fleet.high + ' / ' + r.active + ' 班') +
+          group('提前同步條件', Math.round(fleet.threshold * 100) + '% 以上達 ' + fleet.required + ' 班') +
+          group('逐班比較樣本', fleet.n + ' 筆 · ' + fleet.batches + ' 批') +
+          (!fleet.spare
+            ? '<p>保留後續時段額度，暫停提前同步。</p>'
+            : !fleet.benefit
+              ? '<p>同步效益尚未確認，暫停提前同步。</p>'
+              : '')
+        : '') +
       (r.last
-        ? group('上次觸發風險', Math.round(r.last.risk * 100) + '%') +
+        ? (r.last.reason === 'cohort' ? group('上次提前同步', r.last.high + ' 班高風險') : '') +
+          group('上次全網風險', Math.round(r.last.risk * 100) + '%') +
+          (r.last.cohortN
+            ? group('高風險組偏移 / 可核對', r.last.cohortMiss + ' / ' + r.last.cohortN + ' 筆')
+            : '') +
           group('上次偏移 / 可核對', r.last.miss + ' / ' + r.last.n + ' 筆')
         : '') +
       '<p>' +

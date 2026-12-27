@@ -14,6 +14,7 @@ import { newAudit, lockPredictions, evaluate, summary } from '../src/precision.j
 import { buildTrips, geometry } from '../src/engine.js'
 import { jpId, corridors, combineReports } from '../src/japan.js'
 import { assess, record, predicted, allowed } from '../src/risk.js'
+import { fleetDecision, dailyBands, seedBands } from '../src/tra-drift.js'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import fs from 'node:fs'
@@ -303,6 +304,12 @@ function secondsState(day, trains, when) {
   const key = day + ':' + fs.statSync(file).size
   if (!historical && cacheDay === key && cacheFilter.available <= when) return cacheFilter
   const filter = blankFilter()
+  seedBands(
+    filter,
+    Array.from({ length: 6 }, (_, i) =>
+      read('local/tra-bands-' + date(when - (i + 1) * 86400000) + '.json', null),
+    ),
+  )
   let available = 0
   for (const line of fs.readFileSync(file, 'utf8').trim().split('\n')) {
     const snap = JSON.parse(line)
@@ -311,6 +318,8 @@ function secondsState(day, trains, when) {
       updateFilter(filter, trains, snap, rail, route)
   }
   if (!historical && available <= when) {
+    if (date(Date.now()) === day && filter.drift)
+      save('local/tra-bands-' + day + '.json', dailyBands(filter.drift))
     filter.available = available
     cacheDay = key
     cacheFilter = filter
@@ -498,18 +507,16 @@ export function setup(server) {
     working = true
     try {
       const clock = Date.now(),
-        day = date(clock),
-        sec = (clock / 1000 + 8 * 3600) % 86400
+        day = date(clock)
       const state = read('local/risk.json', {
         at: latest.tw?.at,
         delays: Object.fromEntries((latest.tw?.rows || []).map((t) => [t.id, t.delay])),
       })
       risk = assess(state, clock, model, rail, summary(audits.tw, clock))
       const scheduleNow = await schedule(day)
-      const active = scheduleNow.filter((t) => t.calls[0][1] <= sec && t.calls.at(-1)[2] > sec).length
       const budget = read('local/budget.json', {})
       risk.used = budget.day === day ? budget.used : 0
-      risk.active = active
+      risk = fleetDecision(risk, secondsState(day, scheduleNow, clock), scheduleNow, clock, rail)
       risk.next = Math.max(budget.next || 0, read('local/tdx-limit.json', {}).next || 0)
       const needsHSR =
         !fs.existsSync('local/hsr-' + day + '.json') && read('local/hsr-attempt.json', {}).day !== day
@@ -536,10 +543,17 @@ export function setup(server) {
       }
       await update('tw')
       if (latest.tw?.at > (state.at || 0)) {
-        const result = secondsState(day, scheduleNow, Date.now()).latest
-        const updated = record(state, latest.tw, risk, result ?? {})
+        const result = secondsState(day, scheduleNow, Date.now())
+        const updated = record(state, latest.tw, risk, result.latest ?? {}, result.outcomes)
         save('local/risk.json', updated)
-        risk = { ...risk, ...assess(updated, Date.now(), model, rail, summary(audits.tw, clock)) }
+        const now = Date.now()
+        risk = fleetDecision(
+          { ...risk, ...assess(updated, now, model, rail, summary(audits.tw, now)) },
+          secondsState(day, scheduleNow, now),
+          scheduleNow,
+          now,
+          rail,
+        )
       } else risk.unavailable = true
     } catch {
       if (risk) risk.unavailable = true
@@ -562,10 +576,10 @@ export function setup(server) {
     const when = Number(params.get('at')) || Date.now()
     try {
       if (Math.abs(when - Date.now()) > 365 * 86400000) throw Error('日期超出範圍')
-      const liveNotices = params.get('live') !== '0' && Math.abs(Date.now() - when) < 90000
+      const liveView = params.get('live') !== '0' && Math.abs(Date.now() - when) < 90000
       if (params.get('region') === 'tokyo') {
         const result = await tokyoData(when, rail, params.get('live') === '0')
-        result.notices = noticesAt('tokyo', when, liveNotices)
+        result.notices = noticesAt('tokyo', when, liveView)
         return res.end(JSON.stringify(result))
       }
       const day = date(when, h)
@@ -607,7 +621,7 @@ export function setup(server) {
         snap = { issue: 'JR 資料已過期' }
       const result = {
         day,
-        risk: jp ? null : risk,
+        risk: jp || !liveView ? null : risk,
         precision: replayJR ? undefined : summary(audits[r], Date.now()),
         jrWindows: jp ? (replayJR ? snap.jrStats : windowStats(jrWindows)) : undefined,
         bias: replayJR ? undefined : audits[r].bias,
@@ -617,7 +631,7 @@ export function setup(server) {
         trains: [],
       }
       if (!jp) {
-        result.notices = noticesAt('tw', when, liveNotices)
+        result.notices = noticesAt('tw', when, liveView)
         await metroSession.busy
         result.metro =
           when < Date.now() - 90000 ? pastMetro(day, when) : metroTrips(metro, when, route, rail)
