@@ -34,6 +34,12 @@ export function passengerArrival(t, index) {
     ? Math.max(call[1], projected)
     : call[1]
 }
+// A later inferred movement never extends a passenger boarding deadline.
+export function boardingDeadline(t, index) {
+  const departure = t.calls[index][2]
+  if (t.startForecast) return Math.min(departure, t.startForecast.deadlines[index])
+  return index > 0 && t.stationShift > 0 ? departure - t.stationShift : departure
+}
 export function passedStop(t, call, index) {
   if (t.toei) return call[3] < t.reportSequence
   const first = t.quantized?.firstAvailable
@@ -48,6 +54,7 @@ export function timingBuffer(train, index, early = false) {
   const buffers = early && train?.departureMargins ? train.departureMargins : train?.margins
   const value = bounds ? (early ? arrival - bounds[0] : bounds[1] - arrival) : buffers?.[index]
   const base = Number.isFinite(value) ? Math.min(3600, Math.max(0, Math.ceil(value))) : 90
+  if (!early && train?.startReserve?.[index]) return Math.max(base, train.startReserve[index])
   const learned = train?.metro && train.metroBuffers?.[index]
   if (learned) return Math.min(3600, Math.max(base, learned[early ? 'early' : 'late'] || 0))
   const call = train?.calls?.[index]
@@ -104,13 +111,8 @@ export function plans(trains, from, to, now, route, core, walk = 300, robust = f
           km.push(km[i - 1] + (t.hsr ? 0 : route(t.calls[i - 1][0], t.calls[i][0], t.coast).len / 1000))
         distances.set(t, km)
       }
-      for (const [index, [s, published, departure]] of t.calls.entries()) {
-        // An inferred later JR state change cannot extend the boarding deadline.
-        const dep = t.startForecast
-          ? Math.min(departure, t.startForecast.deadlines[index])
-          : index > 0 && t.stationShift > 0
-            ? departure - t.stationShift
-            : departure
+      for (const [index, [s, published]] of t.calls.entries()) {
+        const dep = boardingDeadline(t, index)
         if (passedStop(t, t.calls[index], index)) continue
         const arr = passengerArrival(t, index)
         if (boards.length && (!t.toei || t.calls[index][5] !== 1)) {
@@ -151,6 +153,7 @@ export function plans(trains, from, to, now, route, core, walk = 300, robust = f
               startZone,
               totalFare,
               late,
+              startReserve: !t.metro && !!t.startReserve?.[index],
               notices,
               dwellCut: t.quantized?.dwellCuts?.[board.index],
               early: board.early,

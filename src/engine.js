@@ -184,7 +184,7 @@ function rawTrips(data, jp, net, route, core) {
     if (data.startForecasts)
       service.forEach((t, i) => {
         const forecast = data.startForecasts[t.id]
-        if (forecast?.active && data.when >= forecast.available)
+        if ((forecast?.active || forecast?.reserve?.used > 90) && data.when >= forecast.available)
           applyStart(t, data.trains[i], forecast, localTime(data.when, false))
       })
     return service

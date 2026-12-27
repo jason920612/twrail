@@ -2,7 +2,7 @@ import { noticeIndex } from './notices.js'
 import { predictionKey } from './precision.js'
 import { rideTarget, watchRide } from './ride-check.js'
 import { previewTrack, buildTrack } from './construction.js'
-import { connection, timingBuffer, passengerArrival, passedStop } from './planner.js'
+import { connection, timingBuffer, passengerArrival, passedStop, boardingDeadline } from './planner.js'
 import { savedNames, saveWorld, readWorld } from './saves.js'
 import { market, account } from './operator.js'
 import { useGrowth } from './quantized.js'
@@ -219,8 +219,9 @@ function showTrip() {
         (next.boardingSequence == null || next.boardingSequence === c[3]),
     )
   if (transfer) {
-    next.start = transfer[2]
-    next.early = timingBuffer(onward, onward.calls.indexOf(transfer), true)
+    const index = onward.calls.indexOf(transfer)
+    next.start = boardingDeadline(onward, index)
+    next.early = timingBuffer(onward, index, true)
   }
   const arrived = now >= leg.arr
   const missed = next && (!transfer || next.start < leg.arr + j.walk)
@@ -583,7 +584,8 @@ function render() {
     for (const t of trips)
       for (const [i, call] of t.calls.entries()) {
         const [s, a, d] = call
-        if (s === station && d >= now && !passedStop(t, call, i)) board.push({ t, a, d })
+        if (s === station && d >= now && !passedStop(t, call, i))
+          board.push({ t, a, d, deadline: boardingDeadline(t, i) })
       }
     el.innerHTML =
       choose('station', station) +
@@ -592,7 +594,7 @@ function render() {
       (board
         .sort((a, b) => a.d - b.d)
         .slice(0, 30)
-        .map(({ t, a, d }) =>
+        .map(({ t, a, d, deadline }) =>
           card(
             '<div class="between">' +
               badge(t) +
@@ -607,6 +609,11 @@ function render() {
               hh(a) +
               ' / ' +
               hh(d) +
+              (deadline < d
+                ? deadline < now
+                  ? '<br>已過建議上車時間，請確認月台資訊'
+                  : '<br>請於 ' + hh(deadline) + ' 前到月台'
+                : '') +
               (w ? ' · ' + (w.platform[t.id] || 1) + ' 月台' : '') +
               '</p>',
           ),
@@ -860,7 +867,7 @@ const duration = (s) =>
   s < 60 ? s + ' 秒' : Math.floor(s / 60) + ' 分' + (s % 60 ? ' ' + (s % 60) + ' 秒' : '')
 function transferNote(leg, previous) {
   const link = leg.connection
-  const detail = previous && (leg.kind === '北捷' || previous.kind === '北捷')
+  const detail = previous && (leg.kind === '北捷' || previous.kind === '北捷' || previous.startReserve)
   if (!link) return ''
   return (
     '<small class="' +
@@ -1178,6 +1185,9 @@ function telemetry() {
         ' 開車</p>'
       : '') +
     (!w && v.t.bounds ? '<p>推估範圍 ' + v.t.bounds[v.i + 1].map(hh).join(' – ') + '</p>' : '') +
+    (!w && v.t.startReserve?.[v.i + 1]
+      ? '<p>下一站轉乘預留晚到 ' + duration(v.t.startReserve[v.i + 1]) + '</p>'
+      : '') +
     (!w && v.t.quantized?.rangeSamples?.[v.i + 1]
       ? '<small>依 ' + v.t.quantized.rangeSamples[v.i + 1] + ' 筆相近誤點與行程時距回報調整範圍</small>'
       : '') +
@@ -2709,6 +2719,7 @@ function intervalCard() {
         ' 秒',
     )
   const start = m.starts
+  const reserve = start?.reserves?.all
   const methods =
     (start?.n
       ? card(
@@ -2726,6 +2737,12 @@ function intervalCard() {
                 ' 秒',
             ) +
             group('超出區間逾 15 秒', start.base.miss + ' → ' + start.applied.miss + ' 班') +
+            (reserve?.n
+              ? group('轉乘預留 · 核對 / 加長', reserve.n + ' / ' + reserve.used + ' 班') +
+                group('回報超出晚到預留', reserve.missed + ' → ' + reserve.actual + ' 班') +
+                group('每班平均多留', duration(Math.round(reserve.extra / reserve.n))) +
+                '<small>比較固定 90 秒與發車前選定的預留時間。按誤點分鐘下限核對，無法確認旅客是否趕上轉乘。</small>'
+              : '') +
             '<p>比較班表和起程推估，按每班起程半小時內首次可核對的停靠站誤點分鐘計算。後續個別回報優先，上車時間仍依班表。</p>',
         )
       : '') +

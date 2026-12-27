@@ -1,3 +1,4 @@
+import { timingBuffer, boardingDeadline } from './planner.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -85,4 +86,66 @@ test('Start forecasts activate only after later batches and turn off when on-tim
   batch(900000, 31, 95, 0)
   assert.equal(f.losses.starts.active, false)
   assert.equal(f.losses.starts.used, 0)
+})
+
+test('Learned late reserve affects robust transfers only, without changing the boarding cutoff', () => {
+  const startForecasts = { 1: { available: 1, active: true, seconds: 60, n: 80, reserve: { used: 420 } } }
+  const [train] = buildTrips({ when: 3000, trains: [t], startForecasts }, false, {}, path, core)
+  assert.equal(timingBuffer(train, 1), 420)
+  assert.equal(timingBuffer(train, 1, true), 90)
+  assert.equal(timingBuffer(train, 3), 90)
+  assert.equal(boardingDeadline(train, 1), 29630)
+  assert.equal(boardingDeadline({ calls: train.calls, stationShift: 60 }, 1), 29630)
+  const connect = (id, d) => ({
+    kind: '區間',
+    id,
+    calls: [
+      ['B', d, d],
+      ['X', d + 120, d + 120],
+    ],
+  })
+  const trains = [train, connect('quick', 30000), connect('safe', 30400)]
+  const selected = (robust) => plans(trains, 'A', 'X', 28800, path, core, 120, robust)[0]
+  assert.equal(selected(false).legs[1].id, 'quick')
+  assert.equal(selected(false).legs[1].connection.reserve, 510)
+  assert.equal(selected(true).legs[1].id, 'safe')
+  assert.equal(selected(true).deficit, 0)
+  const [override] = buildTrips(
+    { when: 3000, trains: [t], startForecasts, snap: { rows: [{ id: '1', station: 'B', delay: 1 }] } },
+    false,
+    {},
+    path,
+    core,
+  )
+  assert.equal(timingBuffer(override, 1), 90)
+})
+test('Start reserves are held back until later batches validate them; one result cannot train itself', () => {
+  const f = { trains: {}, losses: {}, starts: { seen: {}, pending: {}, minutes: Array(30).fill(1) } }
+  const trains = Array.from({ length: 60 }, (_, i) => ({
+    ...t,
+    id: String(i),
+    calls: t.calls.map(([s, a, d]) => [s, a + (i >= 30 ? 1700 : 0), d + (i >= 30 ? 1700 : 0)]),
+  }))
+  const batch = (at, lo, hi) =>
+    updateStarts(
+      f,
+      trains,
+      trains.slice(lo, hi).map(({ id }) => ({ id, station: 'B', delay: 6 })),
+      { at },
+      core,
+    )
+  batch(1000, 0, 0)
+  batch(1160000, 0, 30)
+  const p = f.starts.pending['30']
+  assert.equal(p.reserve.all, 330)
+  assert.equal(p.reserve.used, 90)
+  batch(2800000, 30, 40)
+  batch(2860000, 40, 50)
+  const future = { ...t, id: 'next', calls: t.calls.map(([s, a, d]) => [s, a + 3000, d + 3000]) }
+  trains.push(future)
+  batch(2900000, 50, 60)
+  assert.equal(f.losses.starts.reserves.all.actual, 30)
+  assert.equal(f.losses.starts.reserves.all.outside, 0)
+  assert.equal(f.starts.pending.next.reserve.used, 270)
+  assert.equal(p.reserve.used, 90)
 })
