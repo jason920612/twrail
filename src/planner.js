@@ -1,3 +1,4 @@
+import { trainLabel } from './train-identity.js'
 import { standardFare } from './hsr.js'
 
 // Interchange links are for passengers only, never for rolling stock.
@@ -139,6 +140,7 @@ export function plans(trains, from, to, now, route, core, walk = 300, robust = f
             const late = timingBuffer(t, index)
             const leg = {
               id: t.id,
+              trainLabel: trainLabel(t),
               line: t.line,
               boardingSequence: board.sequence,
               arrivalSequence: t.toei ? t.calls[index][3] : undefined,

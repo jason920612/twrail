@@ -1,3 +1,4 @@
+import { trainLabel } from './train-identity.js'
 import { inRegion } from './japan.js'
 
 // Demand is synthetic. Both companies draw from the same directed track
@@ -200,6 +201,6 @@ export function dispatchCompany(w, route, core, addTrip) {
   }
   co.history.unshift(run)
   co.history.length = Math.min(8, co.history.length)
-  w.log.unshift('AI ' + t.id + ' 加開 ' + w.net.stops[run.from].name + ' → ' + w.net.stops[run.to].name)
+  w.log.unshift(trainLabel(t) + ' 加開 ' + w.net.stops[run.from].name + ' → ' + w.net.stops[run.to].name)
   w.log.length = Math.min(25, w.log.length)
 }

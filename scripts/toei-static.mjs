@@ -37,6 +37,7 @@ export function readFeed(bytes) {
         ])
       return {
         id: 'T·' + id,
+        trainNo: t.trip_short_name?.trim() || undefined,
         service: t.service_id,
         number,
         direction: t.direction_id === '' ? null : +t.direction_id,

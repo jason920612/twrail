@@ -88,6 +88,7 @@ export async function schedule(day) {
     })
     return {
       id: t.Train,
+      trainNo: t.Train,
       kind:
         {
           1131: '區間',
@@ -240,6 +241,7 @@ async function japan() {
                 const jrService = serviceClass(t)
                 return {
                   id: western[key] ? 'W·' + t.no : t.no,
+                  trainNo: t.no,
                   line,
                   station: b === '####' ? a : null,
                   stateSince: Date.parse(t.stopTime) || undefined,

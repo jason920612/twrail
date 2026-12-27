@@ -1,3 +1,4 @@
+import { trainLabel } from './train-identity.js'
 import { scenic } from './scenery.js'
 import { maxSpeed } from './toei.js'
 import { speedLimit } from './sandbox.js'
@@ -27,10 +28,7 @@ export function cockpit(mode, w, v, core, net) {
       cab.innerHTML =
         '<section class="overhead"><b id="scenic-route"></b><span id="scenic-speed"></span><button data-act="follow" data-id="left">左側</button><button data-act="follow" data-id="right">右側</button><button data-act="distance">近景</button><button data-act="follow" data-id="follow">結束賞景</button></section>'
     }
-    set(
-      'scenic-route',
-      (v.t.simulation ? '模擬 · ' : '') + net.stops[v.a].name + ' → ' + net.stops[v.b].name,
-    )
+    set('scenic-route', trainLabel(v.t) + ' · ' + net.stops[v.a].name + ' → ' + net.stops[v.b].name)
     set('scenic-speed', Math.round(v.speed * 3.6) + ' km/h')
     for (const button of cab.querySelectorAll('button'))
       button.classList.toggle('primary', button.dataset.id === mode)
@@ -85,7 +83,7 @@ export function cockpit(mode, w, v, core, net) {
   const hold = c && Math.max(0, c.hold - w.now)
   const red = c && (c.blocked || (c.d === 0 && w.red.includes(v.a)) || w.closed.includes(v.b))
   const warning = left < brake + 100 || c?.approach || c?.curve
-  set('cab-id', v.t.kind + ' ' + v.t.id)
+  set('cab-id', trainLabel(v.t))
   set('cab-route', net.stops[v.a].name + ' → ' + net.stops[v.b].name)
   set('cab-speed', Math.round(v.speed * 3.6))
   set('cab-left', left > 1000 ? (left / 1000).toFixed(2) + ' km' : Math.round(left) + ' m')

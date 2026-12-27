@@ -1,3 +1,4 @@
+import { trainLabel } from './train-identity.js'
 import { aerial, terrainSource, sky, photoLayers, landscape, scenic } from './scenery.js'
 import { rollingStock } from './stock.js'
 import { services } from './metro.js'
@@ -302,8 +303,6 @@ export function createMap(click, getCore) {
         const el = document.createElement('button')
         el.className = 'train'
         el.innerHTML = '<i></i><b></b>'
-        el.lastChild.textContent = t.id
-        el.title = t.kind + ' ' + t.id
         el.onclick = (e) => {
           e.stopPropagation()
           click('train', t.id)
@@ -312,10 +311,20 @@ export function createMap(click, getCore) {
         markers.set(t.id, marker)
       }
       const el = marker.getElement()
+      const label = trainLabel(t)
+      if (el.lastChild.textContent !== label) {
+        el.lastChild.textContent = label
+        el.title = label + ' · ' + (t.jrService || t.kind)
+        el.setAttribute('aria-label', el.title)
+      }
       const pxy = map.project(p)
+      const width = 44 + label.replace(/[^\x00-\xff]/g, 'xx').length * 7
       const overlap =
-        t.id !== focus && reserved.some((q) => Math.abs(q.x - pxy.x) < 76 && Math.abs(q.y - pxy.y) < 25)
-      if (!overlap) reserved.push(pxy)
+        t.id !== focus &&
+        reserved.some(
+          (q) => Math.abs(q.x - pxy.x) < (q.x <= pxy.x ? q.width : width) && Math.abs(q.y - pxy.y) < 25,
+        )
+      if (!overlap) reserved.push({ x: pxy.x, y: pxy.y, width })
       el.className =
         'train' +
         (focus === t.id ? ' picked' : '') +

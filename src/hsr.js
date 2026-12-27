@@ -59,6 +59,7 @@ export function normalizeHSR(data, day) {
     if (calls.length > 1)
       trains.push({
         id: 'H' + no,
+        trainNo: no,
         kind: '高鐵',
         hsr: true,
         line: '台灣高鐵',

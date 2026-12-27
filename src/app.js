@@ -1,3 +1,4 @@
+import { trainIdentity, matchesTrain, trainLabel } from './train-identity.js'
 import { fleet, referenceType } from './fleet.js'
 import { showroom } from './showroom.js'
 import { noticeIndex } from './notices.js'
@@ -282,7 +283,7 @@ function showTrip() {
           ' ' +
           platformName(option.origin) +
           ' ' +
-          esc(option.id)
+          esc(option.trainLabel)
         : '，請重新規劃'
     } else {
       j.alt = null
@@ -291,7 +292,7 @@ function showTrip() {
   }
   $('#journey').innerHTML =
     '<div><b>' +
-    esc(leg.id) +
+    esc(t ? trainLabel(t) : leg.trainLabel) +
     ' → ' +
     name(leg.s) +
     '</b>　' +
@@ -300,7 +301,7 @@ function showTrip() {
       : now < leg.start
         ? hh(leg.start).slice(0, 5) + ' 開車'
         : '約 ' + left + ' 分後下車') +
-    (next ? ' · 轉 ' + esc(next.id) : '') +
+    (next ? ' · 轉 ' + esc(onward ? trainLabel(onward) : next.trainLabel) : '') +
     (activeNotice?.cancelled
       ? '<p class="warn">本班公告停駛，請重新規劃</p>'
       : noticeLabel(activeNotice?.items)) +
@@ -626,7 +627,7 @@ function render() {
   if (!tab) {
     el.innerHTML =
       (national() ? prefPanel() : '') +
-      '<input id="query" placeholder="搜尋車次、車站、車種" value="' +
+      '<input id="query" placeholder="搜尋營運公司、車次、車站、車種" value="' +
       esc(query) +
       '">' +
       row(
@@ -695,7 +696,7 @@ function render() {
             '<div class="between">' +
               badge(t) +
               ' <b>' +
-              esc(t.id) +
+              esc(trainLabel(t)) +
               '</b> → ' +
               name(t.calls.at(-1)[0]) +
               delay(t) +
@@ -845,7 +846,7 @@ function matches(v) {
         ? t.line === line || (jp && net.lines[line]?.includes(v.a) && net.lines[line]?.includes(v.b))
         : net.lines[line]?.includes(v.a) || net.lines[line]?.includes(v.b))) &&
     (!q ||
-      t.id.toLowerCase().includes(q) ||
+      matchesTrain(t, q) ||
       t.kind.includes(q) ||
       t.jrService?.includes(q) ||
       (jp && String(t.dest || '').includes(q)) ||
@@ -929,7 +930,7 @@ function radarList() {
     (inactive
       ? card(
           '<h3>' +
-            esc(inactive.id) +
+            esc(trainLabel(inactive)) +
             ' 次 · 終點狀態未確認</h3>' +
             group('最近回報站點', name(inactive.station)) +
             group('批次時間', hh(localTime(data.intervalScore.latest.at, false))) +
@@ -942,15 +943,14 @@ function radarList() {
       .map(({ t, a, b, speed }) =>
         btn(
           'pick',
-          '<div class="between"><span>' +
-            badge(t) +
-            '　<b>' +
-            esc(t.id) +
-            '</b></span>' +
+          '<div class="between"><b>' +
+            esc(trainLabel(t)) +
+            '</b>' +
             delay(t) +
             '<small>' +
             Math.round(speed * 3.6) +
             ' km/h</small></div><p>' +
+            badge(t) +
             name(a) +
             ico(ArrowRight, 14) +
             name(b) +
@@ -1124,7 +1124,7 @@ function plan() {
                   '<div class="path">' +
                   esc(tokyo && l.line ? l.line : l.kind) +
                   ' ' +
-                  esc(l.id) +
+                  esc(l.trainLabel) +
                   '<p>' +
                   hh(l.start) +
                   ' ' +
@@ -1157,6 +1157,10 @@ function plan() {
       .join('') || empty('此時間無可用班次'))
   $('#plans').innerHTML = planHTML
 }
+function labelById(id) {
+  const train = trips.find((t) => t.id === id)
+  return train ? trainLabel(train) : '識別碼 ' + id
+}
 function detail() {
   const v = list.find((v) => v.t.id === selected)
   if (!v) {
@@ -1165,16 +1169,20 @@ function detail() {
   }
   const { t, a, b } = v,
     c = w?.cars[t.id]
+  const identity = trainIdentity(t)
   const drift = !w && data.risk?.fleet?.perTrain?.[t.id]
   $('#detail').dataset.segment = v.a + '-' + v.b
   $('#detail').innerHTML =
     '<div class="between"><h2>' +
-    badge(t) +
-    '　' +
-    esc(t.id) +
+    esc(identity.label) +
     '</h2>' +
     delay(t) +
     btn('close', ico(X), 'plain') +
+    '</div><div class="operator-name">' +
+    badge(t) +
+    ' ' +
+    esc(identity.company) +
+    (identity.prefix && !t.simulation && !t.operator ? '<br>來源未提供正式車次' : '') +
     '</div><div class="between">' +
     name(a) +
     ico(ArrowRight) +
@@ -1310,7 +1318,11 @@ function detail() {
       ? '<br>同向前車增延 × ' + (t.trafficFactor ?? 1) + ' · 後續預留最多 ' + duration(t.sharedDelay)
       : '') +
     (t.constraint
-      ? ' · 前車 ' + esc(t.constraint.leader) + ' 影響約 ' + Math.ceil(t.constraint.seconds / 60) + ' 分'
+      ? ' · 前車 ' +
+        esc(labelById(t.constraint.leader)) +
+        ' 影響約 ' +
+        Math.ceil(t.constraint.seconds / 60) +
+        ' 分'
       : '') +
     '</p>' +
     btn(
@@ -1420,7 +1432,7 @@ function minuteCard() {
           group('誤差 P95', s.baseline.p95 + ' → ' + s.candidate.p95 + ' 秒') +
           group('15 秒內', s.baseline.hits + ' → ' + s.candidate.hits + ' 筆') +
           group('提前至少 60 秒 · ' + s.ahead.n + ' 筆', rate(s.ahead)) +
-          group(esc(s.last.id) + ' · ' + name(s.last.station), s.last.error + ' 秒偏差') +
+          group(esc(labelById(s.last.id)) + ' · ' + name(s.last.station), s.last.error + ' 秒偏差') +
           group('鎖定 / 模擬到站', hh(s.last.expected) + ' / ' + hh(s.last.actual))
         : '<p>等待列車從車站發車並完成第一段。複製世界時已在途中行駛的區段不計。</p>') +
       group('缺少發車預測，未計分', (model?.unmatched || 0) + ' 筆') +
@@ -1554,7 +1566,7 @@ function businessPanel() {
             const st = m.routes[r.key]
             return card(
               '<div class="between"><b>' +
-                esc(r.id) +
+                esc(trainLabel({ ...r, operator: 'AI' })) +
                 ' · ' +
                 esc(r.line) +
                 '</b><small>' +
@@ -1618,7 +1630,7 @@ function checkRide() {
   }
   modal(
     '<h2>車上定位核對</h2>' +
-      group('車次 / 下一站', esc(target.train) + ' · ' + name(target.station)) +
+      group('車次 / 下一站', esc(trainLabel(v.t)) + ' · ' + name(target.station)) +
       group('首次鎖定的預估到站', hh(localTime(target.expected, jp))) +
       '<p>只在已搭上這班車時啟用。保持此視窗開啟，裝置會依速度和站距辨識停車。關閉、切到背景、偵測完成或滿 10 分鐘就停止。</p>' +
       (following.length
@@ -3275,7 +3287,7 @@ function intervalCard() {
             m.latest.unconfirmed.length +
             ' 筆</summary>' +
             m.latest.unconfirmed
-              .map((x) => group(esc(x.id) + ' 次 · ' + name(x.station), hh(x.end)))
+              .map((x) => group(esc(trainLabel(x)) + ' 次 · ' + name(x.station), hh(x.end)))
               .join('') +
             '<p>列出回報站與班表加誤點的終點時間。回報未到終點，無法確認實際抵達時間。這些紀錄不計入全網延誤占比。</p></details>'
           : '') +

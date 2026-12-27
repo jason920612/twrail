@@ -1,3 +1,4 @@
+import { trainLabel } from './train-identity.js'
 import { maxSpeed } from './toei.js'
 import { buildTrack, curveLimit } from './construction.js'
 import { refreshDemand, dispatchCompany, boardPassengers, settle } from './operator.js'
@@ -141,7 +142,7 @@ export function step(w, route, core) {
       dep = t.calls[c.i][2]
     if (flags.events && Math.random() < 0.000003) {
       c.hold = w.now + 180
-      w.log.unshift(t.id + ' 臨時檢查 3 分鐘')
+      w.log.unshift(trainLabel(t) + ' 臨時檢查 3 分鐘')
     }
     const block =
       w.closed.includes(b) ||
@@ -226,7 +227,7 @@ export function step(w, route, core) {
     t.delay = Math.round((w.now - t.calls[c.i][1]) / 60)
     observe(w.model, [{ id: t.id, kind: t.kind, station: b }], w.now * 1000, core)
     if (c.i === t.calls.length - 1) c.done = true
-    w.log.unshift(t.id + ' 抵達 ' + w.net.stops[b].name + ' · ' + board + ' 人')
+    w.log.unshift(trainLabel(t) + ' 抵達 ' + w.net.stops[b].name + ' · ' + board + ' 人')
     w.log.length = Math.min(25, w.log.length)
   }
 }

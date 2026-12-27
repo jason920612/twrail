@@ -3,6 +3,7 @@ import { gzipSync } from 'node:zlib'
 import { tokyoAt, replayInfo } from './replay.mjs'
 import gtfs from 'gtfs-realtime-bindings'
 import { url, readFeed, timetable, operatingDay } from './toei-static.mjs'
+import { syncNumbers } from './toei-numbers.mjs'
 import { updateTrip, scoreToei, reportToei } from '../src/toei.js'
 import { newGaps, updateGaps, gapStats, applyGap } from '../src/toei-gap.js'
 import { replayStopWindows } from './toei-windows.mjs'
@@ -86,6 +87,7 @@ export function refreshToei(core, route, precision) {
   busy = (async () => {
     try {
       await schedules()
+      syncNumbers(feed)
       if (precision && !audit.windows) {
         audit.windows = audit.at ? replayStopWindows(feed, precision, core, audit.at) : newStopWindows()
       }
