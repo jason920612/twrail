@@ -295,3 +295,14 @@ intent MinuteLoss<i64>(delta:-20000..20000, left:0..60, right:0..60) -> 0..20000
 fn minuteLoss implements MinuteLoss {
     return [delta,left,right] = delta < -left ? -left-delta : (delta>right ? delta-right : 0);
 }
+
+// Prior weight in ppm. A uniform batch of width w has variance w*w/12.
+// prior is the incoming variance in hundredths of a second squared.
+intent BatchGain<i64>(width:1..60, prior:1..100000) -> 0..1000000 {
+    uses [];
+    ensures result == (width*width*100000000/(width*width*100+12*prior)>1000000 ? 1000000 : width*width*100000000/(width*width*100+12*prior));
+}
+fn batchGain implements BatchGain {
+    let weight [width,prior] = width*width*100000000/(width*width*100+12*prior);
+    return [weight] = weight>1000000 ? 1000000 : weight;
+}

@@ -80,6 +80,7 @@ export function receiptForecasts(masked, route, core, state = {}, batchOnly = fa
     )
     const prev = matches.length === 1 ? matches[0] : null
     const independent = batchOnly ? inferBatch(r, null, core) : null
+    const tracked = batchOnly ? trackBatch(r, prev?.track, core) : null
     const corrected = batchOnly
       ? inferBatch(r, prev?.corrected, core)
       : inferReceipt(lag, r.minute, r.received, prev?.corrected, core)
@@ -94,6 +95,8 @@ export function receiptForecasts(masked, route, core, state = {}, batchOnly = fa
       out.set(r.id, {
         origin: prev.origin,
         adaptive: prev.adaptive,
+        tracked: prev.track && Math.round(prev.track.center),
+        refined: tracked && Math.round(tracked.center),
         issued: prev.issued,
         plain: Math.round(prev.plain.center),
         corrected: Math.round(prev.corrected.center),
@@ -130,6 +133,11 @@ export function receiptForecasts(masked, route, core, state = {}, batchOnly = fa
               residual,
               start: independent.center,
               adaptive: Math.round(seconds == null ? forecast.center : corrected.center + seconds),
+              track: {
+                center: tracked.center + (seconds ?? forecast.center - corrected.center),
+                // Independent process noise for travel and batch-boundary jitter.
+                variance: tracked.variance + 6 ** 2 + 4 ** 2,
+              },
             }
           : {}),
         travel,
@@ -147,6 +155,18 @@ export function receiptForecasts(masked, route, core, state = {}, batchOnly = fa
 // Only a batch ordinal and the nominal poll interval survive masking.
 // Never use within-batch ordering, even if the provider sorts by seconds.
 const cadence = 31
+// Fuse the current batch interval with the forecast already issued at
+// the previous station. Carry subsecond precision until scoring.
+function trackBatch({ minute, start, stop }, prior, core) {
+  const lo = minute * 60 + start
+  const hi = minute * 60 + stop - 1
+  const mid = (lo + hi) / 2
+  const variance = (stop - start) ** 2 / 12
+  if (!prior) return { center: mid, variance }
+  const gain = core.batchGain(stop - start, Math.round(prior.variance * 100)) / 1e6
+  const center = Math.max(lo, Math.min(hi, mid + gain * (prior.center - mid)))
+  return { center, variance: variance * (1 - gain) }
+}
 export function batchInputs(rows, core, clock = {}) {
   const groups = new Map()
   for (const [id, { day, station, dest, next, at, received }] of rows.entries()) {
@@ -199,12 +219,21 @@ export function batchStudy(rows, route, core) {
   const masked = batchInputs(rows, core)
   const predictions = receiptForecasts(masked, route, core, {}, true)
   const cutoff = Math.floor((((masked.at(-1)?.received || 0) / cadence) * 2) / 3) * cadence
-  const errors = { midpoint: [], baseline: [], current: [], plain: [], corrected: [], adaptive: [] }
+  const errors = {
+    midpoint: [],
+    baseline: [],
+    current: [],
+    refined: [],
+    plain: [],
+    corrected: [],
+    adaptive: [],
+    tracked: [],
+  }
   for (const [id, p] of predictions) {
     if (p.issued <= cutoff) continue
     const at = rows[id].at
     errors.midpoint.push(Math.abs((at % 60) - 30))
-    for (const k of ['baseline', 'current', 'plain', 'corrected', 'adaptive'])
+    for (const k of ['baseline', 'current', 'refined', 'plain', 'corrected', 'adaptive', 'tracked'])
       errors[k].push(Math.abs(at - p[k]))
   }
   return errors
@@ -245,6 +274,8 @@ export function forwardBatch(state, raw, received, route, core) {
       if (Number.isFinite(p.adaptive)) {
         const pairs = (live.comparison ??= [])
         pairs.push([Math.abs(at - p.corrected), Math.abs(at - p.adaptive)])
+        if (Number.isFinite(p.tracked))
+          (live.tracking ??= []).push([Math.abs(at - p.adaptive), Math.abs(at - p.tracked)])
       }
     }
   }
@@ -255,6 +286,7 @@ export function forwardBatch(state, raw, received, route, core) {
     .filter(([, items]) => items.length)
   live.history = live.history.slice(-5000)
   if (live.comparison) live.comparison = live.comparison.slice(-5000)
+  if (live.tracking) live.tracking = live.tracking.slice(-5000)
   state.pending = state.pending
     .map(([k, items]) => [k, items.filter((p) => received - p.issued <= 420)])
     .filter(([, items]) => items.length)
@@ -279,6 +311,7 @@ export function forwardStats(state) {
     n,
     batch: state.batch ? forwardStats(state.batch) : undefined,
     comparison: state.comparison ? forwardStats({ history: state.comparison }) : undefined,
+    tracking: state.tracking ? forwardStats({ history: state.tracking }) : undefined,
     pending: state.pending?.reduce((s, [, xs]) => s + xs.length, 0) || 0,
     plain: score(0),
     corrected: score(1),
