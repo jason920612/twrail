@@ -31,10 +31,27 @@ export function predictionKey(t, i, day) {
 }
 export function liveAudit(audit, now, day) {
   const locked = {}
+  const bounded = {}
   for (const [key, f] of Object.entries(audit.pending)) {
-    if (f.expected >= now - 300000 && f.issued <= now) locked[key] = [f.issued, f.expected]
+    if (f.expected >= now - 300000 && f.issued <= now) {
+      locked[key] = [f.issued, f.expected]
+      if (f.traBound > 0) bounded[key] = f.traBound
+    }
   }
-  return { ...summary(audit, now), day, locked }
+  const paired = { n: 0, base: 0, trial: 0, baseLate: 0, trialLate: 0, error: 0, trialError: 0 }
+  for (const h of audit.history) {
+    if (!(h.traBound > 0)) continue
+    const base = h.expected - h.actual,
+      trial = base + h.traBound * 1000
+    paired.n++
+    paired.base += +h.ok
+    paired.trial += +(Math.abs(trial) <= 15000)
+    paired.baseLate += +(base > 15000)
+    paired.trialLate += +(trial > 15000)
+    paired.error += Math.abs(base)
+    paired.trialError += Math.abs(trial)
+  }
+  return { ...summary(audit, now), day, locked, bounded, paired }
 }
 export function traValidation(audit) {
   const recent = audit.history.filter((h) => !h.id.split('|')[1].startsWith('H')).slice(-50)
@@ -60,8 +77,11 @@ export function lockPredictions(audit, trips, issued, midnight, day, shadow) {
       if (!id || audit.seen[id] || audit.pending[id]) continue
       const group = biasGroup(t, station)
       audit.pending[id] = { issued, expected, group, correction: t.adjustments?.[sequence ?? station] || 0 }
-      const shift = shadow?.(t, i, arrival)
+      const trial = shadow?.(t, i, arrival)
+      const shift = trial?.shift ?? trial
       if (Number.isInteger(shift)) audit.pending[id].traShadow = shift
+      if (Number.isInteger(trial?.bounded) && trial.bounded >= 0 && trial.bounded <= 30)
+        audit.pending[id].traBound = trial.bounded
       if (t.toei) audit.pending[id].toeiInput = t.realtime ? 'dynamic' : t.tramCarry ? 'carry' : 'schedule'
     }
   }
@@ -93,6 +113,7 @@ export function evaluate(audit, events, now, core) {
       actual: e.actualMs,
       ...(f.toeiInput ? { toeiInput: f.toeiInput } : {}),
       ...(f.traShadow != null ? { traShadow: f.traShadow } : {}),
+      ...(f.traBound != null ? { traBound: f.traBound } : {}),
       source: e.source,
       precisionMs: e.precisionMs,
       error,

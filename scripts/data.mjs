@@ -421,7 +421,7 @@ async function auditPredictions(region) {
     let shadow
     if (!jp) {
       const filter = secondsState(day, data.trains, now)
-      shadow = shadowFor(data.trains, filter.lockedMinutes)
+      shadow = shadowFor(data.trains, filter.lockedMinutes, rail)
       data.delayState = filter.trains
       data.startForecasts = filter.starts?.pending
       const issued = Date.now()

@@ -1474,6 +1474,7 @@ function checkRide() {
           group(name(active.station), rideLabels[result.verdict]) +
           group('偵測停車區間', stamp(signal.left) + ' – ' + stamp(signal.right)) +
           group('可能絕對偏差', range(result)) +
+          (result.bounded ? group('限幅校正試算偏差', range(result.bounded)) : '') +
           (result.trial ? group('前站校正試算偏差', range(result.trial)) : '')
         status.textContent = done ? '已停止定位。' : '繼續核對下一站…'
       },
@@ -2427,13 +2428,26 @@ function lockedMinuteCard(m) {
   const mean = (x) => (x.gap / m.n).toFixed(1)
   const pair = (a, b) => a + ' → ' + b
   const f = m.forward
+  const b = m.bounded
   return card(
     '<h3>台鐵 · 鎖定預測與分鐘回報</h3>' +
       group('今日配對 / 截至最近一批已鎖定', m.n + ' / ' + m.locks + ' 站次') +
       group('其中回報區間下限距鎖定不足 1 分鐘', m.short + ' 站次') +
       group('區間外偏差 · 班表 → 鎖定預測', pair(mean(m.base), mean(m.frozen)) + ' 秒') +
       group('超出 15 秒 · 偏早 / 偏晚', m.frozen.early + ' / ' + m.frozen.late + ' 站次') +
-      '<details><summary>後端校正試算 · 不調整乘車建議</summary>' +
+      (b
+        ? '<details><summary>限幅校正 · 不調整乘車建議</summary>' +
+          group('回放調整', b.changed + ' 站次') +
+          group('區間外偏差 · 原值 → 限幅', pair(mean(m.frozen), mean(b.trial)) + ' 秒') +
+          group('超出區間逾 15 秒', pair(m.frozen.miss, b.trial.miss) + ' 站次') +
+          group('其中偏晚逾 15 秒', pair(m.frozen.late, b.trial.late) + ' 站次') +
+          group('即時核對 / 調整', b.forward.n + ' / ' + b.forward.changed + ' 站次') +
+          (b.forward.n
+            ? group('即時超出區間逾 15 秒', pair(b.forward.frozen.miss, b.forward.trial.miss) + ' 站次')
+            : '') +
+          '<p>只對預測誤點不足 30 秒的列車試算，最多調至表定後 30 秒。仍可能比實際到站晚。</p></details>'
+        : '') +
+      '<details><summary>後端校正試算 · 原版對照</summary>' +
       group('回放平均偏差 · 原值 → 試算', pair(mean(m.frozen), mean(m.trial)) + ' 秒') +
       group('超出區間逾 15 秒', pair(m.frozen.miss, m.trial.miss) + ' 站次') +
       group('其中偏晚逾 15 秒', pair(m.frozen.late, m.trial.late) + ' 站次') +
@@ -2448,6 +2462,7 @@ function precisionCard() {
   const p = data.precision
   const rides = [...rideChecks.values()].filter((x) => x.region === rideRegion())
   const paired = rides.filter((x) => x.trial)
+  const bounded = rides.filter((x) => x.bounded)
   const device = card(
     '<h3>車上定位 · 本分頁</h3>' +
       (rides.length
@@ -2464,6 +2479,17 @@ function precisionCard() {
                   ' 筆',
               )
             : '') +
+          (bounded.length
+            ? group(
+                '限幅試算 · 全區間達標 / 核對',
+                bounded.filter((x) => x.verdict === 'inside').length +
+                  ' → ' +
+                  bounded.filter((x) => x.bounded.verdict === 'inside').length +
+                  ' / ' +
+                  bounded.length +
+                  ' 筆',
+              )
+            : '') +
           btn('clearRideChecks', '清除此路網的定位核對結果', 'full')
         : '<p>搭車時，選取已有下一站鎖定預測的即時列車，從詳情啟用定位核對。預設關閉。</p>') +
       '<p>只對照裝置偵測的停車時間，定位或站點辨識可能有誤。</p>',
@@ -2474,6 +2500,20 @@ function precisionCard() {
         group('實測達標率', p.n ? ((100 * p.hits) / p.n).toFixed(1) + '%' : '尚無秒級實測') +
         group('達標 / 可核對', p.hits + ' / ' + p.n) +
         group('等待到站 / 缺實測', p.pending + ' / ' + p.overdue) +
+        (p.paired?.n
+          ? group(
+              '限幅調整 · 實測達標 / 核對',
+              p.paired.base + ' → ' + p.paired.trial + ' / ' + p.paired.n + ' 筆',
+            ) +
+            group('實測偏晚逾 15 秒', p.paired.baseLate + ' → ' + p.paired.trialLate + ' 筆') +
+            group(
+              '實測平均偏差 · 原值 → 限幅',
+              (p.paired.error / p.paired.n / 1000).toFixed(1) +
+                ' → ' +
+                (p.paired.trialError / p.paired.n / 1000).toFixed(1) +
+                ' 秒',
+            )
+          : '') +
         (p.mae != null ? group('平均絕對誤差', p.mae / 1000 + ' 秒') : '') +
         (p.n ? group('第 95 百分位 / 最大誤差', p.p95 / 1000 + ' / ' + p.max / 1000 + ' 秒') : '') +
         '<p>預測於預估到站前 1 至 5 分鐘鎖定。只有獨立秒級到站紀錄才列入評分。模型推估可能超過 15 秒。</p>',

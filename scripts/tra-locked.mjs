@@ -3,11 +3,12 @@ import { distinctReports, reportPoint } from '../src/quantized.js'
 // Read-only comparison against the first frozen forecast. These labels
 // must never consume a pending independent arrival or update its bias.
 function stats() {
-  return { gap: 0, miss: 0, early: 0, late: 0, round: 0, truncate: 0 }
+  return { gap: 0, miss: 0, early: 0, late: 0, round: 0, truncate: 0, point: 0 }
 }
 function add(s, d, core) {
   const gap = core.minuteLoss(d, 30, 60)
   s.gap += gap
+  s.point += Math.abs(d)
   s.round += core.minuteLoss(d, 30, 30)
   s.truncate += core.minuteLoss(d, 0, 60)
   s.miss += +(gap > 15)
@@ -15,24 +16,30 @@ function add(s, d, core) {
   s.late += +(d > 75)
 }
 const steps = [0, 15, -15, 30, -30]
+const boundedSteps = [0, 15, 30]
 const band = (seconds) => (seconds < 60 ? 'normal' : seconds < 600 ? 'minor' : 'major')
-export function shadowFor(trips, summary) {
+export function shadowFor(trips, summary, core) {
   if (!summary?.shifts) return
   const by = new Map(trips.map((t) => [t.id, t]))
   return (t, i, arrival) => {
     const original = by.get(t.id)?.calls[i]
     if (!original || original[0] !== t.calls[i][0] || t.hsr || t.day) return
-    return summary.shifts[band(arrival - original[1])] ?? 0
+    const predicted = arrival - original[1]
+    const shift = summary.shifts[band(predicted)] ?? 0
+    if (summary.boundedStep == null || !Number.isInteger(predicted) || Math.abs(predicted) > 20000)
+      return shift
+    return { shift, bounded: core.boundedOffset(predicted, summary.boundedStep) }
   }
 }
-function select(g) {
+function select(g, choices = steps) {
   if (!g || g.n < 50 || g.batches.size < 3) return 0
   const base = g.scores[0]
   let best = base,
     shift = 0
   for (const [i, s] of g.scores.entries()) {
+    if (choices === boundedSteps && s.point > base.point) continue
     if (s.gap < best.gap && s.miss <= base.miss && s.round <= base.round && s.truncate <= base.truncate) {
-      shift = steps[i]
+      shift = choices[i]
       best = s
     }
   }
@@ -81,7 +88,12 @@ export function lockedMinutes(audit, day, trips, snaps, core, route) {
       // the outcome would preferentially remove overly late forecasts.
       if (label - 30000 <= lock.issued || label > snap.at + 180000 || label < snap.at - 900000) continue
       const predicted = (lock.expected - scheduled) / 1000
-      if (!Number.isInteger(predicted) || Math.abs(predicted - row.delay * 60) > 19970) continue
+      if (
+        !Number.isInteger(predicted) ||
+        Math.abs(predicted) > 20000 ||
+        Math.abs(predicted - row.delay * 60) > 19970
+      )
+        continue
       pairs.push({
         issued: lock.issued,
         short: label - 30000 < lock.issued + 60000,
@@ -89,6 +101,8 @@ export function lockedMinutes(audit, day, trips, snaps, core, route) {
         at: snap.at,
         delta: predicted - row.delay * 60,
         delay: row.delay,
+        predicted,
+        bounded: lock.traBound,
         shadow: lock.traShadow,
         band: band(predicted),
       })
@@ -97,6 +111,12 @@ export function lockedMinutes(audit, day, trips, snaps, core, route) {
   const groups = {},
     received = pairs.slice().sort((a, b) => a.available - b.available)
   const forward = { n: 0, changed: 0, frozen: stats(), trial: stats() }
+  const small = { n: 0, batches: new Set(), scores: boundedSteps.map(stats) }
+  const bounded = {
+    changed: 0,
+    trial: stats(),
+    forward: { n: 0, changed: 0, frozen: stats(), trial: stats() },
+  }
   const result = {
     until,
     n: pairs.length,
@@ -107,6 +127,7 @@ export function lockedMinutes(audit, day, trips, snaps, core, route) {
     trial: stats(),
     changed: 0,
     forward,
+    bounded,
   }
   let cursor = 0
   function learnBefore(issued) {
@@ -118,6 +139,13 @@ export function lockedMinutes(audit, day, trips, snaps, core, route) {
       g.n++
       g.batches.add(y.at)
       steps.forEach((step, i) => add(g.scores[i], y.delta + step, core))
+      if (y.predicted < 30) {
+        small.n++
+        small.batches.add(y.at)
+        boundedSteps.forEach((step, i) =>
+          add(small.scores[i], y.delta + core.boundedOffset(y.predicted, step), core),
+        )
+      }
     }
   }
   for (const x of pairs.sort((a, b) => a.issued - b.issued)) {
@@ -127,6 +155,16 @@ export function lockedMinutes(audit, day, trips, snaps, core, route) {
     add(result.base, -x.delay * 60, core)
     add(result.frozen, x.delta, core)
     add(result.trial, x.delta + shift, core)
+    const correction = core.boundedOffset(x.predicted, select(small, boundedSteps))
+    bounded.changed += +(correction !== 0)
+    add(bounded.trial, x.delta + correction, core)
+    if (Number.isInteger(x.bounded) && x.bounded >= 0 && x.bounded <= 30) {
+      const f = bounded.forward
+      f.n++
+      f.changed += +(x.bounded > 0)
+      add(f.frozen, x.delta, core)
+      add(f.trial, x.delta + x.bounded, core)
+    }
     if (steps.includes(x.shadow)) {
       forward.n++
       forward.changed += +(x.shadow !== 0)
@@ -135,6 +173,7 @@ export function lockedMinutes(audit, day, trips, snaps, core, route) {
     }
   }
   learnBefore(until + 1)
+  result.boundedStep = select(small, boundedSteps)
   result.shifts = Object.fromEntries(Object.entries(groups).map(([k, g]) => [k, select(g)]))
   return result
 }

@@ -92,6 +92,7 @@ export function rideTarget(v, audit, stops, now) {
     train: t.id,
     issued: lock[0],
     expected: lock[1],
+    bounded: audit.bounded?.[key],
     target: stops[station].p,
     neighbours: t.calls
       .filter((c) => c[0] !== station)
@@ -131,6 +132,8 @@ export function compareStop(target, stop, core) {
   )
     return
   const result = compareWindow(expected, issued, left, right, core)
+  if (Number.isInteger(target.bounded) && target.bounded > 0 && target.bounded <= 30)
+    result.bounded = compareWindow(expected + target.bounded * 1000, issued, left, right, core)
   const trial = target.trial
   if (trial && left - trial.issued >= 30000)
     result.trial = compareWindow(trial.expected, trial.issued, left, right, core)

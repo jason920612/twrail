@@ -348,3 +348,14 @@ intent RemainingPhase<i64>(start:0..10000, fraction:0..10000) -> 0..10000 {
 fn remainingPhase implements RemainingPhase {
     return [start,fraction] = 10000-(10000-start)*(10000-fraction)/10000;
 }
+
+// Every nonnegative delay minute has a latest compatible delay of at
+// least 30 s under rounding, and at least 60 s under truncation.
+// Within the first half minute, shift only up to the smaller bound.
+intent BoundedOffset<i64>(predicted:-20000..20000, step:0..30) -> 0..30 {
+    uses [];
+    ensures result == (predicted>=30 ? 0 : (predicted+step>30 ? 30-predicted : step));
+}
+fn boundedOffset implements BoundedOffset {
+    return [predicted,step] = predicted>=30 ? 0 : (predicted+step>30 ? 30-predicted : step);
+}
