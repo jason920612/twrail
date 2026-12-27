@@ -211,6 +211,7 @@ async function japan() {
                   id: t.no,
                   line,
                   station: b === '####' ? a : null,
+                  stateSince: Date.parse(t.stopTime) || undefined,
                   a,
                   b,
                   dir: t.direction ? 1 : -1,

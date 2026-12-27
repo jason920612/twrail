@@ -186,6 +186,11 @@ function rawTrips(data, jp, net, route, core) {
     let windowShift = 0
     if (!t.station && w?.applied && w.from === start && w.to === path[1] && Number.isFinite(t.at)) {
       const midnight = t.at - ((t.at + 32400000) % 86400000)
+      if (w.clockStart && w.clockStart === t.stateSince && w.clockStart <= t.at) {
+        const dep = Math.round((w.clockStart - midnight) / 1000)
+        calls[0][1] = dep - 30
+        calls[0][2] = dep
+      }
       const metres = clamp(Math.ceil(route(start, path[1]).len), 1, 100000)
       const forecast = Math.round((w.expected - midnight) / 1000)
       const target = Math.max(forecast, Math.ceil(now) + 2, calls[0][2] + core.runFloor(metres, 360))

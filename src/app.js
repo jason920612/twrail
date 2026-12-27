@@ -957,7 +957,7 @@ function detail() {
         (t.quantized.passing ? '<br>沿途通過 ' + name(t.quantized.station) + ' · 不停靠' : '')
       : '') +
     (!w && t.window?.applied
-      ? '<br>站間校正 ' +
+      ? (t.window.clockStart ? '<br>位置切換時間校正 ' : '<br>站間校正 ') +
         (t.windowShift > 0 ? '+' : '') +
         t.windowShift +
         ' 秒 · 同組 ' +
@@ -1773,27 +1773,57 @@ function jrCard() {
   const s = data.jrWindows
   if (w || !jp || tokyo || !s) return ''
   const counts = [s.inside ?? 0, s.uncertain ?? s.n - s.miss, s.miss]
-  return card(
-    '<h3>關西 · 進站區間驗證</h3>' +
-      group('已配對 / 待核對', s.n + ' / ' + s.pending + ' 筆') +
-      group('累計未能配對', s.unmatched + ' 筆') +
-      (s.seeded ? group('初始化用歷史配對', s.seeded + ' 筆') : '') +
-      (s.n
-        ? group('平均回報間隔', s.width + ' 秒') +
-          group('採用校正', s.applied + ' 筆') +
-          '<small>原推估 → 校正後</small>' +
-          group('平均區間外偏差', s.raw + ' → ' + s.error + ' 秒') +
-          group('超出區間逾 15 秒', s.rawMiss + ' → ' + s.miss + ' 筆') +
-          '<div class="jr-breakdown"><b>校正後 · 距預估時間 ±15 秒</b>' +
-          '<div aria-hidden="true">' +
-          counts.map((n) => '<i style="flex:' + n + '"></i>').join('') +
-          '</div>' +
-          ['整段在內', '無法判斷', '整段在外']
-            .map((label, i) => group('<span><i></i>' + label + '</span>', counts[i] + ' 筆'))
-            .join('') +
-          '</div>'
-        : '') +
-      '<p>比對同車最後一次站間回報與首次到站回報。落在兩者之間只表示時間相容，無法確認實際到站誤差。</p>',
+  const c = s.clock
+  const metric = (x) => x.mae + ' 秒 · ' + ((100 * x.hits) / c.n).toFixed(1) + '%'
+  const clock = c
+    ? card(
+        '<h3>關西 · 位置切換時間</h3>' +
+          group('已比對 / 採用新方法', c.n + ' / ' + c.applied + ' 筆') +
+          group('預測提前時間中位數', c.lead + ' 秒') +
+          '<small>平均絕對差 · 相差 15 秒內比例</small>' +
+          group('原區間模型', metric(c.baseline)) +
+          group('加入狀態時間戳', metric(c.candidate)) +
+          group('系統實際採用', metric(c.selected)) +
+          group('採用結果 P95', c.selected.p95 + ' 秒') +
+          (c.ahead
+            ? group(
+                '提前 1 至 5 分鐘 · ' + c.ahead.n + ' 筆',
+                c.ahead.selected.mae +
+                  ' 秒 · ' +
+                  ((100 * c.ahead.selected.hits) / c.ahead.n).toFixed(1) +
+                  '%',
+              )
+            : '') +
+          (c.checks?.changed
+            ? group('切換時間落在回報區間', c.checks.inside + ' / ' + c.checks.changed + ' 筆')
+            : '') +
+          '<p>只比較同一路線、班次和方向的連續回報。時間戳反映來源狀態，實際停車時間未確認，不列入到站達標率。</p>',
+      )
+    : ''
+  return (
+    clock +
+    card(
+      '<h3>關西 · 進站區間驗證</h3>' +
+        group('已配對 / 待核對', s.n + ' / ' + s.pending + ' 筆') +
+        group('累計未能配對', s.unmatched + ' 筆') +
+        (s.seeded ? group('初始化用歷史配對', s.seeded + ' 筆') : '') +
+        (s.n
+          ? group('平均回報間隔', s.width + ' 秒') +
+            group('採用校正', s.applied + ' 筆') +
+            '<small>原推估 → 校正後</small>' +
+            group('平均區間外偏差', s.raw + ' → ' + s.error + ' 秒') +
+            group('超出區間逾 15 秒', s.rawMiss + ' → ' + s.miss + ' 筆') +
+            '<div class="jr-breakdown"><b>校正後 · 距預估時間 ±15 秒</b>' +
+            '<div aria-hidden="true">' +
+            counts.map((n) => '<i style="flex:' + n + '"></i>').join('') +
+            '</div>' +
+            ['整段在內', '無法判斷', '整段在外']
+              .map((label, i) => group('<span><i></i>' + label + '</span>', counts[i] + ' 筆'))
+              .join('') +
+            '</div>'
+          : '') +
+        '<p>比對同車最後一次站間回報與首次到站回報。落在兩者之間只表示時間相容，無法確認實際到站誤差。</p>',
+    )
   )
 }
 function precisionCard() {

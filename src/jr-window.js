@@ -1,5 +1,6 @@
 import { cdf } from './interval-runtime.js'
 import { expressShift } from './jr-service.js'
+import { clockTrial, scoreClock, clockStats, inspectClocks } from './jr-clock.js'
 
 // A JR position report bounds a state transition, not a measured arrival.
 // Keep one immutable forecast per continuous approach, keyed by train.
@@ -33,7 +34,7 @@ function estimate(group, interpolate = true) {
   }
   return 0
 }
-function score(state, p, end, core) {
+function score(state, p, end, core, row) {
   const g = state.groups[p.key]
   const left = p.last - p.at,
     right = end - p.at
@@ -42,7 +43,8 @@ function score(state, p, end, core) {
     trial = loss(p.trial),
     error = loss(p.expected)
   const worst = Math.max(Math.abs(p.expected - end), Math.abs(p.expected - p.last))
-  state.history.push({ at: end, raw, error, width: end - p.last, trial, applied: p.applied, worst })
+  const clock = scoreClock(state, p, row, core)
+  state.history.push({ at: end, raw, error, width: end - p.last, trial, applied: p.applied, worst, clock })
   g.n++
   g.raw += raw
   g.trial += trial
@@ -89,6 +91,7 @@ export function updateWindows(state, snap, trips, route, core, issued) {
     }
     return
   }
+  if (!state.legacy) inspectClocks(state, snap)
   const completed = []
   for (const row of snap.rows) {
     const at = row.at ?? snap.at
@@ -102,11 +105,15 @@ export function updateWindows(state, snap, trips, route, core, issued) {
     if (p) {
       const fresh = same && at - p.last <= 90000 && at - p.at <= 1200000
       if (fresh && approaching(p, row, t)) {
+        if (p.clock && (row.stateSince !== p.clock.start || row.line !== p.clock.line)) {
+          p.clock.invalid = true
+          if (p.clock.applied) p.window = p.fallback
+        }
         p.last = at
         row.window = p.window
         continue
       }
-      if (fresh && row.station === p.to && at > p.issued) completed.push([p, at])
+      if (fresh && row.station === p.to && at > p.issued) completed.push([p, at, row])
       else state.unmatched++
       delete state.pending[row.id]
     }
@@ -148,7 +155,7 @@ export function updateWindows(state, snap, trips, route, core, issued) {
     const window = { from, to, expected, applied, samples: g.n, delta: (expected - raw) / 1000 }
     if (adjusted) window.runShift = shift
     row.window = window
-    state.pending[row.id] = {
+    const pending = (state.pending[row.id] = {
       from,
       to,
       dir: row.dir,
@@ -166,10 +173,27 @@ export function updateWindows(state, snap, trips, route, core, issued) {
       applied,
       window,
       sigma: Math.min(60000, 18000 + metres * 7),
+    })
+    if (!state.legacy) {
+      pending.clock = clockTrial(state, row, pending, metres, core)
+      const c = pending.clock
+      if (c?.applied) {
+        pending.fallback = window
+        pending.expected = c.candidate
+        pending.applied = true
+        row.window = pending.window = {
+          ...window,
+          expected: c.candidate,
+          applied: true,
+          delta: (c.candidate - raw) / 1000,
+          clockStart: c.start,
+          samples: state.clock.families[c.family].n,
+        }
+      }
     }
   }
   // All forecasts for this batch precede all learning from this batch.
-  for (const [p, end] of completed) score(state, p, end, core)
+  for (const [p, end, row] of completed) score(state, p, end, core, row)
   for (const [id, p] of Object.entries(state.pending))
     if (snap.at - p.last > 90000) {
       state.unmatched++
@@ -187,6 +211,7 @@ export function windowStats(state) {
   const outside = miss('error')
   return {
     n,
+    clock: clockStats(h, state.clockChecks),
     seeded: state.seeded ?? 0,
     inside,
     uncertain: n - inside - outside,
