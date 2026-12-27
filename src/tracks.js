@@ -154,13 +154,29 @@ function assemble(db, steps, base, t, i) {
 export function attachTracks(route, net, db, core) {
   if (!db) return
   const cache = new WeakMap(),
-    availableByEdge = new Map()
+    availableByEdge = new Map(),
+    patterns = new Map()
   function choices(key) {
     if (!availableByEdge.has(key)) availableByEdge.set(key, available(key, db))
     return availableByEdge.get(key)
   }
   route.running = (t) => {
     if (cache.has(t)) return cache.get(t)
+    // A timetable sync replaces trip objects. Geometry only depends on the
+    // stop pattern and routing inputs, never on departure times or delays.
+    // Keep references weak so old trips cannot pin whole corridors in memory.
+    const key = JSON.stringify([
+      t.line,
+      t.coast,
+      t.hsr,
+      t.jrService || t.kind,
+      t.calls.map(([station], i) => [station, requested(t, i), !!t.assigned?.[i]]),
+    ])
+    const shared = patterns.get(key)?.deref()
+    if (shared) {
+      cache.set(t, shared)
+      return shared
+    }
     const legs = [],
       steps = []
     for (let i = 0; i < t.calls.length - 1; i++) {
@@ -192,6 +208,8 @@ export function attachTracks(route, net, db, core) {
     })
     const paths = legs.map(({ path, leg }, i) => assemble(db, leg, path, t, i))
     cache.set(t, paths)
+    patterns.set(key, new WeakRef(paths))
+    if (patterns.size > 1024) patterns.delete(patterns.keys().next().value)
     return paths
   }
   route.assign = (t, c, platform) => {

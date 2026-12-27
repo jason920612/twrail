@@ -207,6 +207,11 @@ export function rollingStock(scene) {
         )
       }
     }
-    for (const batch of batches.values()) if (batch.count) batch.instanceMatrix.needsUpdate = true
+    for (const batch of batches.values())
+      if (batch.count) {
+        batch.instanceMatrix.clearUpdateRanges()
+        batch.instanceMatrix.addUpdateRange(0, batch.count * 16)
+        batch.instanceMatrix.needsUpdate = true
+      }
   }
 }

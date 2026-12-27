@@ -53,6 +53,17 @@ for (const [country, ids, ref, kind] of [
     assert.ok(distance(pose(t, r, 1, 0, 0).sample(-20), pose(t, r, 0, p.len - 20, 0).p) < 0.01)
   })
 }
+test('timetable refresh reuses a route until a platform or stop pattern changes', () => {
+  const r = layout('taiwan')
+  const t = trip(['1030', '1040', '1050'])
+  const paths = r.running(t)
+  const updated = { ...t, delay: 1, calls: t.calls.map(([id, a, b]) => [id, a + 60, b + 60]) }
+  assert.equal(r.running(updated), paths)
+  assert.notEqual(r.running(trip(['1050', '1040', '1030'])), paths)
+  assert.equal(r.assign(updated, { i: 0, d: 0, speed: 0 }, '1A'), undefined)
+  assert.equal(r.running(updated)[0].track.platform, '1A')
+  assert.equal(r.running(t)[0].track.platform, '1B')
+})
 test('directional track choice and platform changes before but never behind the train', () => {
   const r = layout('taiwan')
   const t = trip(['1030', '1040', '1050'])

@@ -1,4 +1,4 @@
-import { Protocol } from 'pmtiles'
+import { betweenPoses, canBlend } from './visual-motion.js'
 import { streetscape } from './streetscape.js'
 import { terrainTile } from './terrain.js'
 import { trainLabel } from './train-identity.js'
@@ -9,21 +9,6 @@ import maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import * as THREE from 'three'
 maplibregl.addProtocol('rail-dem', terrainTile)
-const buildings = new Protocol()
-maplibregl.addProtocol('pmtiles', async (params, abort) => {
-  try {
-    return await buildings.tilev4(params, abort)
-  } catch (error) {
-    if (abort.signal.aborted) throw error
-    // Retry a transient range request, then retain the base footprints.
-    try {
-      return await buildings.tilev4(params, abort)
-    } catch (second) {
-      if (abort.signal.aborted) throw second
-      return { data: new Uint8Array() }
-    }
-  }
-})
 const tokyoColors = [null, '#ff7883', '#5eb9ff', '#b2d94e', '#ff75ae', '#f18bdc', '#6ae6a8']
 export const color = (t) =>
   t.toei
@@ -108,16 +93,6 @@ export function createMap(click, getCore) {
       sources: {
         ...aerial,
         relief: terrainSource,
-        footprints: {
-          type: 'vector',
-          minzoom: 14,
-          maxzoom: 14,
-          tiles: [
-            'pmtiles://https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com/tiles/2026-12-16.0/buildings.pmtiles/{z}/{x}/{y}',
-          ],
-          attribution:
-            '<a href="https://docs.overturemaps.org/attribution/">© Overture Maps Foundation</a> · 建物高度部分推估',
-        },
         base: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' },
         rails: { type: 'geojson', tolerance: 0.1, data: geo([]) },
         sidings: { type: 'geojson', tolerance: 0, data: geo([]) },
@@ -130,14 +105,6 @@ export function createMap(click, getCore) {
       layers: [
         ...base.slice(0, -2),
         ...photoLayers,
-        {
-          id: 'city',
-          type: 'fill',
-          source: 'footprints',
-          'source-layer': 'building',
-          minzoom: 15.5,
-          paint: { 'fill-opacity': 0 },
-        },
         { ...base.at(-2), layout: { visibility: 'none' } },
         base.at(-1),
         {
@@ -250,7 +217,7 @@ export function createMap(click, getCore) {
     new maplibregl.AttributionControl({
       compact: true,
       customAttribution:
-        '<a href="https://www.openstreetmap.org/copyright">配線 © OpenStreetMap contributors · ODbL</a>',
+        '<a href="https://www.openstreetmap.org/copyright">配線 © OpenStreetMap contributors · ODbL</a> | <a href="https://docs.overturemaps.org/attribution/">© Overture Maps Foundation</a> · 建物高度部分推估',
     }),
   )
   const layer = trainsLayer(getCore)
@@ -284,7 +251,6 @@ export function createMap(click, getCore) {
         item.id,
         next !== 'rail' && !(item.id === 'buildings' && next === '3d') && !(hide && item.id === 'place'),
       )
-    show('city', next === '3d')
     for (const id of Object.keys(aerial)) show(id, next === '3d')
     for (const id of ['station', 'names', 'chosen', 'track', 'glow', 'siding', 'journey']) show(id, !hide)
     for (const id of ['glow', 'track', 'chosen', 'siding'])
@@ -333,6 +299,7 @@ export function createMap(click, getCore) {
       }
       return { edge, path, west, east, south, north }
     })
+    layer.structures = layer.tracks.filter(({ edge }) => net.structures?.[edge])
   }
   map.once('style.load', () => {
     map.addLayer(layer)
@@ -369,6 +336,7 @@ export function createMap(click, getCore) {
     layer.focus = focus
     layer.tracking = follow === 'turnout' || scenic(follow) || follow === 'follow'
     const reserved = []
+    const epsilon = z >= 14 ? 0 : (0.25 * 360) / (512 * 2 ** z)
     for (const v of [...layer.poses].sort(
       (a, b) =>
         Number(b.t.id === focus) - Number(a.t.id === focus) || Number(!!a.t.metro) - Number(!!b.t.metro),
@@ -402,22 +370,32 @@ export function createMap(click, getCore) {
         el.title = label + ' · ' + (t.jrService || t.kind)
         el.setAttribute('aria-label', el.title)
       }
-      const pxy = map.project(p)
-      const width = 44 + label.replace(/[^\x00-\xff]/g, 'xx').length * 7
-      const overlap =
-        t.id !== focus &&
-        reserved.some(
-          (q) => Math.abs(q.x - pxy.x) < (q.x <= pxy.x ? q.width : width) && Math.abs(q.y - pxy.y) < 25,
-        )
-      if (!overlap) reserved.push({ x: pxy.x, y: pxy.y, width })
-      el.className =
+      let mini = z < 10 && t.id !== focus
+      if (z >= 10) {
+        const pxy = map.project(p)
+        const width = 44 + label.replace(/[^\x00-\xff]/g, 'xx').length * 7
+        mini =
+          t.id !== focus &&
+          reserved.some(
+            (q) => Math.abs(q.x - pxy.x) < (q.x <= pxy.x ? q.width : width) && Math.abs(q.y - pxy.y) < 25,
+          )
+        if (!mini) reserved.push({ x: pxy.x, y: pxy.y, width })
+      }
+      const classes =
         'train' +
         (focus === t.id ? ' picked' : '') +
-        ((z < 10 || overlap) && t.id !== focus ? ' mini' : '') +
+        (mini ? ' mini' : '') +
         (z > 16 && !layer.flat ? ' high' : '')
-      el.style.setProperty('--t', color(t))
-      el.firstChild.style.transform = 'rotate(' + (bearing - map.getBearing()) + 'deg)'
-      marker.setLngLat(p)
+      if (el.className !== classes) el.className = classes
+      const tint = color(t)
+      if (el.style.getPropertyValue('--t') !== tint) el.style.setProperty('--t', tint)
+      const angle = Math.round(bearing - map.getBearing())
+      const transform = 'rotate(' + angle + 'deg)'
+      if (el.firstChild.style.transform !== transform) el.firstChild.style.transform = transform
+      // Accumulate subpixel moves at overview zooms instead of relaying each
+      // sample to a DOM marker (and projecting it again inside MapLibre).
+      const { lng, lat } = marker.getLngLat()
+      if (Math.abs(lng - p[0]) > epsilon || Math.abs(lat - p[1]) > epsilon) marker.setLngLat(p)
     }
     for (const [k, m] of markers)
       if (!active.has(k)) {
@@ -426,7 +404,112 @@ export function createMap(click, getCore) {
       }
     if (z >= 14) map.triggerRepaint()
   }
-  map.on('moveend', draw)
+  let chasing = false,
+    frame,
+    lastTick,
+    lastMode
+  let previous = new Map()
+  function moveCamera(v) {
+    const hide = scenic(follow)
+    chasing = true
+    try {
+      layer.flat = false
+      const cab = follow === 'cab' || follow === 'window'
+      if (hide) {
+        camera = landscape(v, follow, camera, performance.now(), getCore(), closeView)
+        const { center, pitch, bearing, zoom } = camera
+        map.jumpTo({ center, pitch, bearing, zoom })
+      } else if (cab) {
+        const elevation =
+          (net.structures?.[v.a + '-' + v.b] || net.structures?.[v.b + '-' + v.a]) === '高架' ? 7 : 0
+        map.jumpTo(
+          map.calculateCameraOptionsFromCameraLngLatAltRotation(
+            v.p,
+            3.3 + elevation,
+            v.bearing + (follow === 'window' ? 87 : 0),
+            84,
+            0,
+          ),
+        )
+      } else if (follow === 'turnout') {
+        // Frame the first few coaches so both tracks and the switch are visible.
+        const mobile = innerWidth <= 850
+        map.jumpTo({
+          center: v.sample(-25),
+          pitch: 46,
+          zoom: mobile ? 18.15 : 18.85,
+          bearing: v.bearing + 24,
+          padding: {
+            top: 0,
+            left: mobile ? 0 : 96,
+            right: 0,
+            bottom: mobile ? Math.round(innerHeight * 0.4) : 0,
+          },
+          retainPadding: false,
+        })
+      } else
+        map.jumpTo({
+          center: v.p,
+          padding: { top: 0, left: 0, right: 0, bottom: innerWidth <= 850 ? innerHeight * 0.35 : 0 },
+          retainPadding: false,
+          pitch: 64,
+          zoom: 17.8,
+          bearing: v.bearing + 32,
+        })
+    } finally {
+      chasing = false
+    }
+  }
+  function animate(v, running) {
+    cancelAnimationFrame(frame)
+    const start = performance.now()
+    const tracking = !!(v && follow)
+    const smooth =
+      ready &&
+      running &&
+      follow === lastMode &&
+      start - lastTick < 350 &&
+      !layer.flat &&
+      (tracking || map.getZoom() >= 14)
+    lastTick = start
+    lastMode = follow
+    const before = previous
+    const sample = (v, phase) => betweenPoses(before.get(v.t.id), v, phase)
+    const chase = tracking && smooth && canBlend(before.get(v.t.id), v)
+    if (tracking && !chase) moveCamera(v)
+    draw()
+    previous = new Map()
+    if (!ready || layer.flat || (!tracking && map.getZoom() < 14)) return
+    const visible = layer.poses
+    for (const pose of visible) previous.set(pose.t.id, pose)
+    if (tracking) previous.set(v.t.id, v)
+    if (!smooth) return
+    const moving = []
+    for (let i = 0; i < visible.length; i++) {
+      const pose = visible[i]
+      if (!canBlend(before.get(pose.t.id), pose)) continue
+      moving.push([i, pose])
+      visible[i] = sample(pose, 0)
+    }
+    if (!moving.length && !chase) return
+    function renderFrame() {
+      if (layer.poses !== visible || follow !== lastMode) return
+      const phase = Math.min(1, (performance.now() - start) / 125)
+      for (const [i, pose] of moving) visible[i] = sample(pose, phase)
+      if (chase) {
+        const pose = sample(v, phase)
+        moveCamera(pose)
+        markers.get(v.t.id)?.setLngLat(pose.p)
+      } else map.triggerRepaint()
+      if (phase < 1) frame = requestAnimationFrame(renderFrame)
+    }
+    frame = requestAnimationFrame(renderFrame)
+  }
+  // jumpTo emits moveend synchronously. Avoid rebuilding all DOM markers
+  // and testing viewport bounds again on every camera frame.
+  map.on('moveend', () => {
+    if (!chasing) draw()
+  })
   map.on('dragstart', () => {
     if (!scenic(follow)) follow = ''
   })
@@ -485,7 +568,7 @@ export function createMap(click, getCore) {
       net = n
       update()
     },
-    show(list, id, mode) {
+    show(list, id, mode, running = true) {
       poses = list
       focus = id
       const v = poses.find((v) => v.t.id === focus)
@@ -504,63 +587,21 @@ export function createMap(click, getCore) {
         lastLine = line
         map.getSource('selected').setData(geo(v ? [feature('LineString', v.path.points)] : []))
       }
-      if (v && follow) {
-        layer.flat = false
-        const cab = follow === 'cab' || follow === 'window'
-        if (hide) {
-          camera = landscape(v, follow, camera, performance.now(), getCore(), closeView)
-          const { center, pitch, bearing, zoom } = camera
-          map.jumpTo({ center, pitch, bearing, zoom })
-        } else if (cab) {
-          const elevation =
-            (net.structures?.[v.a + '-' + v.b] || net.structures?.[v.b + '-' + v.a]) === '高架' ? 7 : 0
-          map.jumpTo(
-            map.calculateCameraOptionsFromCameraLngLatAltRotation(
-              v.p,
-              3.3 + elevation,
-              v.bearing + (follow === 'window' ? 87 : 0),
-              84,
-              0,
-            ),
-          )
-        } else if (follow === 'turnout') {
-          // Frame the first few coaches so both tracks and the switch are visible.
-          const mobile = innerWidth <= 850
-          map.jumpTo({
-            center: v.sample(-25),
-            pitch: 46,
-            zoom: mobile ? 18.15 : 18.85,
-            bearing: v.bearing + 24,
-            padding: {
-              top: 0,
-              left: mobile ? 0 : 96,
-              right: 0,
-              bottom: mobile ? Math.round(innerHeight * 0.4) : 0,
-            },
-            retainPadding: false,
-          })
-        } else
-          map.jumpTo({
-            center: v.p,
-            padding: { top: 0, left: 0, right: 0, bottom: innerWidth <= 850 ? innerHeight * 0.35 : 0 },
-            retainPadding: false,
-            pitch: 64,
-            zoom: 17.8,
-            bearing: v.bearing + 32,
-          })
-      }
-      draw()
+      animate(v, running)
     },
     view(mode) {
+      cancelAnimationFrame(frame)
       appearance(mode, false)
       map.easeTo({ pitch: layer.flat ? 0 : 55, bearing: 0 })
     },
     fly(p, zoom = 13, pitch = 48) {
+      cancelAnimationFrame(frame)
       follow = ''
       if (pitch > 50) layer.flat = false
       map.flyTo({ center: p, zoom, pitch, duration: 1000, offset: innerWidth > 800 ? [170, 0] : [0, -100] })
     },
     stop() {
+      cancelAnimationFrame(frame)
       if (quiet) appearance(style, false)
       camera = undefined
       follow = ''
@@ -590,15 +631,11 @@ function trainsLayer(getCore) {
     sidings: [],
     onAdd(m, gl) {
       map = m
-      map.on('sourcedata', (e) => {
-        if (
-          e.sourceDataType === 'content' &&
-          (e.sourceId === 'base' || e.sourceId === 'footprints' || e.sourceId === 'relief')
-        )
-          town.changed()
-      })
       renderer = new THREE.WebGLRenderer({ canvas: m.getCanvas(), context: gl })
       renderer.autoClear = false
+    },
+    onRemove() {
+      town.clear()
     },
     render(gl, args) {
       if (this.flat || map.getZoom() < 14 || !this.net) return
@@ -607,7 +644,8 @@ function trainsLayer(getCore) {
       const origin = maplibregl.MercatorCoordinate.fromLngLat(map.getCenter())
       const scale = origin.meterInMercatorCoordinateUnits()
       const relief = !!map.getTerrain()
-      const height = (p) => (relief ? (map.queryTerrainElevation([p[0], p[1]]) ?? 0) : 0)
+      const altitude = relief ? (map.queryTerrainElevation(map.getCenter()) ?? 0) : 0
+      const height = (p) => (relief ? town.height(p, altitude) : 0)
       const xy = (p) => {
         const q = maplibregl.MercatorCoordinate.fromLngLat([p[0], p[1]])
         return [(q.x - origin.x) / scale, (origin.y - q.y) / scale]
@@ -634,18 +672,11 @@ function trainsLayer(getCore) {
       const center = map.getCenter().toArray()
       const dx = radius / (110000 * Math.cos((center[1] * Math.PI) / 180)),
         dy = radius / 110000
-      const near = this.tracks.filter(
-        ({ edge, west, east, south, north }) =>
-          !styles[edge] &&
-          west <= center[0] + dx + 0.003 &&
-          east >= center[0] - dx - 0.003 &&
-          south <= center[1] + dy + 0.003 &&
-          north >= center[1] - dy - 0.003,
-      )
-      const detailed = town.draw(this, map, xy, height, near)
+      const detailed = town.draw(this, map, xy, height, scale)
+      const tracks = detailed ? this.structures : this.tracks
       for (const { edge, path, west, east, south, north, loop } of this.sidings.length
-        ? [...this.sidings, ...this.tracks]
-        : this.tracks) {
+        ? [...this.sidings, ...tracks]
+        : tracks) {
         if (
           west > center[0] + dx ||
           east < center[0] - dx ||
@@ -653,7 +684,6 @@ function trainsLayer(getCore) {
           north < center[1] - dy
         )
           continue
-        if (detailed && !loop && !styles[edge]) continue
         const type = styles[edge],
           lift = type === '高架' ? 7 : 0
         for (let i = 1; i < path.length; i++) {
@@ -721,8 +751,12 @@ function trainsLayer(getCore) {
       const wheels = detailed && relief ? (p) => height(p) + 0.32 : height
       drawCars(this.poses, xy, styles, !this.photo && this.light < 0.2, wheels, getCore())
       mesh.count = n
-      mesh.instanceMatrix.needsUpdate = true
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+      if (n)
+        for (const attr of [mesh.instanceMatrix, mesh.instanceColor]) {
+          attr.clearUpdateRanges()
+          attr.addUpdateRange(0, n * attr.itemSize)
+          attr.needsUpdate = true
+        }
       renderer.resetState()
       renderer.render(scene, cam)
     },

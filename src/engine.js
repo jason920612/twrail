@@ -103,7 +103,12 @@ export function point(path, d) {
   if (len === 0) return points[0]
   d = clamp(d, 0, len)
   let i = 1
-  while (i < arc.length - 1 && arc[i] < d) i++
+  let end = arc.length - 1
+  while (i < end) {
+    const mid = (i + end) >>> 1
+    if (arc[mid] < d) i = mid + 1
+    else end = mid
+  }
   const f = (d - arc[i - 1]) / (arc[i] - arc[i - 1] || 1)
   return points[i].map((x, j) => points[i - 1][j] + (x - points[i - 1][j]) * f)
 }

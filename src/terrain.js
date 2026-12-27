@@ -12,7 +12,27 @@ export function convertDEM(pixels) {
   }
   return true
 }
-export async function terrainTile({ url }, { signal }) {
+// Share the map's actual image bytes with the geometry worker. Keep a small
+// recent window for a viewer that enters close-up after the DEM has loaded.
+const recent = new Map(),
+  listeners = new Set()
+export function subscribeTerrain(fn) {
+  listeners.add(fn)
+  for (const { tile, bytes } of recent.values()) fn(tile, bytes)
+  return () => listeners.delete(fn)
+}
+export async function terrainTile(params, abort) {
+  const result = await fetchTerrain(params, abort)
+  const tile = new URL(params.url).pathname.split('/').slice(1).map(Number)
+  if (tile[0] >= 10) {
+    recent.delete(params.url)
+    recent.set(params.url, { tile, bytes: result.data.slice(0) })
+    if (recent.size > 30) recent.delete(recent.keys().next().value)
+    for (const fn of listeners) fn(tile, result.data)
+  }
+  return result
+}
+async function fetchTerrain({ url }, { signal }) {
   const path = new URL(url).pathname
   const [, z, x] = path.split('/').map(Number)
   const lon = (x * 360) / 2 ** z - 180

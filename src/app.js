@@ -43,7 +43,19 @@ import { geometry, locate, buildTrips, plans, hh, localTime, clamp, distance } f
 import { world, positions, step, timetable, presets, rules } from './sandbox.js'
 import { experimentStats } from './sandbox-minutes.js'
 const $ = (s) => document.querySelector(s)
-const ico = (i, size = 18) => createElement(i, { width: size, height: size }).outerHTML
+const icons = new Map()
+function ico(i, size = 18) {
+  if (!icons.has(i)) icons.set(i, new Map())
+  const cache = icons.get(i)
+  if (!cache.has(size)) cache.set(size, createElement(i, { width: size, height: size }).outerHTML)
+  return cache.get(size)
+}
+const contents = new WeakMap()
+function updateMarkup(el, html) {
+  if (contents.get(el) === html) return
+  el.innerHTML = html
+  contents.set(el, html)
+}
 const esc = (x) =>
   String(x ?? '').replace(
     /[&<>"']/g,
@@ -920,7 +932,11 @@ function radarList() {
   const el = $('#radarList')
   if (!el) return
   const center = focusPoint || view.map.getCenter().toArray()
-  const items = list.filter(matches).sort((a, b) => distance(a.p, center) - distance(b.p, center))
+  const items = list
+    .filter(matches)
+    .map((v) => ({ v, metres: distance(v.p, center) }))
+    .sort((a, b) => a.metres - b.metres)
+    .map((item) => item.v)
   const inactive =
     !w &&
     !jp &&
@@ -929,7 +945,7 @@ function radarList() {
     query.trim() &&
     !items.some((v) => v.t.id === query.trim()) &&
     data?.intervalScore?.latest?.unconfirmed?.find((x) => x.id === query.trim())
-  el.innerHTML =
+  const header =
     alertButton() +
     (national() && query.trim() ? atlasSearch(query) : '') +
     (inactive
@@ -944,27 +960,42 @@ function radarList() {
         )
       : '') +
     (inactive && !items.length ? '' : group('運行中列車', items.length + ' 班 · 依距離排序')) +
-    (items
-      .map(({ t, a, b, speed }) =>
-        btn(
-          'pick',
-          '<div class="between"><b>' +
-            esc(trainLabel(t)) +
-            '</b>' +
-            delay(t) +
-            '<small>' +
-            Math.round(speed * 3.6) +
-            ' km/h</small></div><p>' +
-            badge(t) +
-            name(a) +
-            ico(ArrowRight, 14) +
-            name(b) +
-            '</p>',
-          'trip' + (t.id === selected ? ' active' : ''),
-          t.id,
-        ),
-      )
-      .join('') || (inactive ? '' : empty('目前沒有符合條件的列車')))
+    (!items.length && !inactive ? empty('目前沒有符合條件的列車') : '')
+  // Keep the existing buttons when a map move only changes distance order.
+  if (!el.firstElementChild) el.append(document.createElement('div'), document.createElement('div'))
+  const [info, rows] = el.children
+  updateMarkup(info, header)
+  const existing = new Map(Array.from(rows.children, (node) => [node.dataset.id, node]))
+  let next = rows.firstElementChild
+  for (const { t, a, b, speed } of items) {
+    const id = String(t.id)
+    const node = existing.get(id) || document.createElement('button')
+    if (!existing.has(id)) {
+      node.dataset.act = 'pick'
+      node.dataset.id = id
+      node.className = 'trip'
+    }
+    existing.delete(id)
+    node.classList.toggle('active', t.id === selected)
+    updateMarkup(
+      node,
+      '<div class="between"><b>' +
+        esc(trainLabel(t)) +
+        '</b>' +
+        delay(t) +
+        '<small>' +
+        Math.round(speed * 3.6) +
+        ' km/h</small></div><p>' +
+        badge(t) +
+        name(a) +
+        ico(ArrowRight, 14) +
+        name(b) +
+        '</p>',
+    )
+    if (node !== next) rows.insertBefore(node, next)
+    next = node.nextElementSibling
+  }
+  for (const node of existing.values()) node.remove()
 }
 const duration = (s) =>
   s < 60 ? s + ' 秒' : Math.floor(s / 60) + ' 分' + (s % 60 ? ' ' + (s % 60) + ' 秒' : '')
@@ -1631,7 +1662,8 @@ function telemetry() {
   const key = audit && predictionKey(v.t, v.i + 1, audit.day)
   const locked = audit?.locked?.[key]
   const near = audit?.revisions?.[key]
-  $('#telemetry').innerHTML =
+  updateMarkup(
+    $('#telemetry'),
     stats(
       stat('推估 km/h', Math.round(v.speed * 3.6)),
       stat(
@@ -1639,43 +1671,48 @@ function telemetry() {
         hh(frozen?.expected ?? (w ? v.t.calls : v.t.motion || v.t.calls)[v.i + 1][1]),
       ),
     ) +
-    trackInfo(v) +
-    (locked
-      ? '<p>首次鎖定 ' +
-        hh(localTime(locked[0], jp)) +
-        ' · 預估到站 ' +
-        hh(localTime(locked[1], jp)) +
-        '</p>'
-      : '') +
-    (near
-      ? '<p>進站前再估 ' + hh(localTime(near[0], jp)) + ' · 預估到站 ' + hh(localTime(near[1], jp)) + '</p>'
-      : '') +
-    (!w && v.anchored
-      ? '<small>位置依 ' + name(v.t.quantized.station) + ' 的站點回報校正 · 非實測到站時間</small>'
-      : '') +
-    (cutIndex >= 0
-      ? '<p>' +
-        name(v.t.calls[cutIndex][0]) +
-        ' 預估縮短停站 ' +
-        v.t.quantized.dwellCuts[cutIndex] +
-        ' 秒 · ' +
-        hh(v.t.calls[cutIndex][2]) +
-        ' 開車</p>'
-      : '') +
-    (!w && v.t.bounds ? '<p>推估範圍 ' + v.t.bounds[v.i + 1].map(hh).join(' – ') + '</p>' : '') +
-    (!w && v.t.startReserve?.[v.i + 1]
-      ? '<p>下一站轉乘預留晚到 ' + duration(v.t.startReserve[v.i + 1]) + '</p>'
-      : '') +
-    (!w && v.t.quantized?.rangeSamples?.[v.i + 1]
-      ? '<small>依 ' + v.t.quantized.rangeSamples[v.i + 1] + ' 筆相近誤點與行程時距回報調整範圍</small>'
-      : '') +
-    (w
-      ? '<br><small>載客 ' +
-        w.cars[selected].people +
-        ' 人 · 受損 ' +
-        Math.floor(w.cars[selected].wear) +
-        '%</small>'
-      : '')
+      trackInfo(v) +
+      (locked
+        ? '<p>首次鎖定 ' +
+          hh(localTime(locked[0], jp)) +
+          ' · 預估到站 ' +
+          hh(localTime(locked[1], jp)) +
+          '</p>'
+        : '') +
+      (near
+        ? '<p>進站前再估 ' +
+          hh(localTime(near[0], jp)) +
+          ' · 預估到站 ' +
+          hh(localTime(near[1], jp)) +
+          '</p>'
+        : '') +
+      (!w && v.anchored
+        ? '<small>位置依 ' + name(v.t.quantized.station) + ' 的站點回報校正 · 非實測到站時間</small>'
+        : '') +
+      (cutIndex >= 0
+        ? '<p>' +
+          name(v.t.calls[cutIndex][0]) +
+          ' 預估縮短停站 ' +
+          v.t.quantized.dwellCuts[cutIndex] +
+          ' 秒 · ' +
+          hh(v.t.calls[cutIndex][2]) +
+          ' 開車</p>'
+        : '') +
+      (!w && v.t.bounds ? '<p>推估範圍 ' + v.t.bounds[v.i + 1].map(hh).join(' – ') + '</p>' : '') +
+      (!w && v.t.startReserve?.[v.i + 1]
+        ? '<p>下一站轉乘預留晚到 ' + duration(v.t.startReserve[v.i + 1]) + '</p>'
+        : '') +
+      (!w && v.t.quantized?.rangeSamples?.[v.i + 1]
+        ? '<small>依 ' + v.t.quantized.rangeSamples[v.i + 1] + ' 筆相近誤點與行程時距回報調整範圍</small>'
+        : '') +
+      (w
+        ? '<br><small>載客 ' +
+          w.cars[selected].people +
+          ' 人 · 受損 ' +
+          Math.floor(w.cars[selected].wear) +
+          '%</small>'
+        : ''),
+  )
 }
 function minuteCard() {
   const model = w.experiment
@@ -2072,6 +2109,8 @@ function refresh(fraction = 0) {
   view.show(
     list.filter((v) => matches(v) || v.t.id === selected),
     selected,
+    undefined,
+    live || rate > 0,
   )
   if (selected && !list.some((v) => v.t.id === selected)) clear()
   telemetry()
@@ -2098,19 +2137,22 @@ function refresh(fraction = 0) {
         el.innerHTML = businessPanel()
       }
     }
-    $('#money').innerHTML = card(
-      '<small>營運資金</small><div class="big accent">' +
-        Math.floor(w.balance).toLocaleString() +
-        '</div>' +
-        stats(
-          stat('上車人次', w.count.toLocaleString()),
-          stat('損益', (w.income - w.cost).toLocaleString()),
-        ) +
-        (w.flags.rival
-          ? group('AI 鐵路 · ' + market(w).company.departures + ' 班', market(w).company.status)
-          : ''),
+    updateMarkup(
+      $('#money'),
+      card(
+        '<small>營運資金</small><div class="big accent">' +
+          Math.floor(w.balance).toLocaleString() +
+          '</div>' +
+          stats(
+            stat('上車人次', w.count.toLocaleString()),
+            stat('損益', (w.income - w.cost).toLocaleString()),
+          ) +
+          (w.flags.rival
+            ? group('AI 鐵路 · ' + market(w).company.departures + ' 班', market(w).company.status)
+            : ''),
+      ),
     )
-    $('#log').innerHTML = w.log.map((s) => '<p>' + esc(s) + '</p>').join('')
+    updateMarkup($('#log'), w.log.map((s) => '<p>' + esc(s) + '</p>').join(''))
   }
 }
 function seek(sec) {
