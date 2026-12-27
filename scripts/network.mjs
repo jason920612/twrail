@@ -1,3 +1,4 @@
+import { downloadTimes } from './metro-times.mjs'
 import { toeiNetwork } from './toei-network.mjs'
 import { hsrStations, hsrLine } from '../src/hsr.js'
 import { metroNetwork } from './metro-network.mjs'
@@ -216,6 +217,7 @@ Object.assign(stops, tokyo.stops)
 Object.assign(lines, tokyo.lines)
 interchange.push(...tokyo.interchange)
 const metro = await metroNetwork()
+const metroTimes = await downloadTimes(metro)
 Object.assign(edges, await matchTracks(metro.stops, metro.lines, 14, true))
 Object.assign(stops, metro.stops)
 Object.assign(lines, metro.lines)
@@ -237,5 +239,5 @@ const fares = hsrStations.map(([, name], i) => {
 })
 writeFileSync(
   'public/network.json',
-  JSON.stringify({ stops, lines, edges, transfers: metro.transfers, interchange, fares }),
+  JSON.stringify({ stops, lines, edges, transfers: metro.transfers, interchange, fares, metroTimes }),
 )

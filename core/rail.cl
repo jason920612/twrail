@@ -213,3 +213,12 @@ intent RunFloor<i64>(metres:1..100000, maximum:1..1400) -> 0..2000000 {
 fn runFloor implements RunFloor {
     return [metres,maximum] = (metres*200+maximum*17-1)/(maximum*17);
 }
+
+// Discount old evidence. Both arguments are probability masses in ppm.
+intent LagMass<i64>(old:0..1000000, sample:0..1000000) -> 0..1000000 {
+    uses [];
+    ensures result == ((old*99+sample+50)/100);
+}
+fn lagMass implements LagMass {
+    return [old,sample] = (old*99+sample+50)/100;
+}

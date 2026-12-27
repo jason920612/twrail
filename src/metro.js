@@ -32,10 +32,17 @@ function offset(x) {
   const m = /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)$/.exec(x)
   return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4] - 8, +m[5], +m[6]) : NaN
 }
+export function metroTiming(route, from, to) {
+  const key = from + '-' + to
+  const travel = route.metroTimes?.travel[key]
+  if (!travel) return null
+  const dwell = route.metroTimes.dwell[key] ?? 30
+  return { travel, dwell, total: travel + dwell }
+}
 function section(state, from, to, route, core) {
   const key = from + '-' + to
   const model = state.learned[key]
-  const base = Math.round(54 + route(from, to).len / 16)
+  const base = metroTiming(route, from, to)?.total ?? Math.round(54 + route(from, to).len / 16)
   return core.forecast(Math.min(600, base), model?.value || 0, Math.min(model?.n || 0, 100), 0)
 }
 export function ingestMetro(state, rows, now, network, route, core) {
@@ -105,7 +112,8 @@ export function metroTrips(state, now, route, core) {
       let clock = Math.round((r.at - midnight) / 1000)
       const calls = r.path.map((s, i) => {
         if (i) clock += i === 1 ? r.eta : section(state, r.path[i - 1], s, route, core)
-        return [s, clock, clock + (i === r.path.length - 1 ? 0 : 30)]
+        const dwell = i === r.path.length - 1 ? 0 : (metroTiming(route, s, r.path[i + 1])?.dwell ?? 30)
+        return [s, clock, clock + dwell]
       })
       return {
         id: r.id,

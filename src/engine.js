@@ -69,6 +69,7 @@ export function geometry(net) {
   }
   route.transfers = interchanges(net)
   route.fares = net.fares
+  route.metroTimes = net.metroTimes
   return route
 }
 export function point(path, d) {

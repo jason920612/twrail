@@ -321,6 +321,75 @@ test('emergency braking overrides automatic approach and doors inhibit traction'
   assert.equal(c.speed, core.drive(100, 0, 15, 300))
 })
 import { predictMinutes, study } from './minute-study.js'
+import { receiptForecasts, receiptStudy, inferReceipt, newLag } from './receipt-study.js'
+import { metroLines, metroTiming } from './metro.js'
+import { forwardBatch, forwardStats } from './receipt-study.js'
+test('Live minute predictions survive restart, expire and are never scored twice', () => {
+  const a = { station: 'A', dest: 'D', next: 'B', at: 615 }
+  const b = { station: 'B', dest: 'D', next: 'C', at: 721 }
+  const state = {},
+    path = () => ({ len: 1056 })
+  forwardBatch(state, [a], 618, path, core)
+  const restored = JSON.parse(JSON.stringify(state))
+  const frozen = restored.pending[0][1][0].corrected.center
+  assert.equal(forwardStats(restored).pending, 1)
+  forwardBatch(restored, [b], 744, path, core)
+  forwardBatch(restored, [b], 744, path, core)
+  assert.equal(forwardStats(restored).n, 1)
+  assert.equal(restored.history[0][1], Math.abs(721 - Math.round(frozen)))
+  forwardBatch(state, [b], 1080, path, core)
+  assert.equal(forwardStats(state).n, 0)
+})
+test('Metro timing covers both directions and keeps line-specific dwell at a shared station', () => {
+  for (const line of metroLines) {
+    const ids = net.lines[line]
+    for (let i = 1; i < ids.length; i++) {
+      assert.ok(metroTiming(route, ids[i - 1], ids[i]).travel > 0)
+      assert.ok(metroTiming(route, ids[i], ids[i - 1]).travel > 0)
+    }
+  }
+  assert.equal(metroTiming(route, 'MBL12', 'MR11').dwell, 35)
+  assert.equal(metroTiming(route, 'MBL12', 'MBL13').dwell, 42)
+  assert.equal(metroTiming(route, 'MBL12', 'MBL11').dwell, 42)
+  const when = Date.parse('2026-12-27T14:00:00+08:00')
+  const state = blankMetro()
+  ingestMetro(
+    state,
+    [{ Station: '台北車站', Destination: '頂埔站', UpdateTime: '20261227140000' }],
+    when,
+    net,
+    route,
+    core,
+  )
+  const [a, b] = metroTrips(state, when, route, core)[0].calls
+  assert.equal(a[2] - a[1], 42)
+  assert.equal(b[1] - a[2], net.metroTimes.travel['MBL12-MBL11'])
+})
+test('Receipt model freezes forecasts, masks source seconds and excludes insufficient lead time', () => {
+  const path = () => ({ len: 1056 })
+  const a = { id: 0, station: 'A', dest: 'D', next: 'B', minute: 10, received: 618, at: 615 }
+  const b = { id: 1, station: 'B', dest: 'D', next: 'C', minute: 12, received: 744, at: 721 }
+  const predict = (rows) => receiptForecasts(rows, path, core).get(1)
+  const p = predict([a, b])
+  assert.equal(p.plain, 750)
+  assert.ok(p.corrected < 740)
+  assert.deepEqual(
+    p,
+    predict([
+      { ...b, at: 730 },
+      { ...a, at: 606 },
+    ]),
+  )
+  assert.equal(p.corrected, predict([a, { ...b, minute: 13, received: 795 }]).corrected)
+  assert.equal(predict([a, { ...b, received: a.received }]), undefined)
+  assert.equal(receiptStudy([{ ...a, received: 700 }, b], path, core).plain.length, 0)
+  const lag = newLag()
+  for (let i = 0; i < 200; i++) {
+    const estimate = inferReceipt(lag, 10, 618, null, core)
+    assert.ok(estimate.center >= 600 && estimate.center <= 618)
+  }
+  assert.ok(lag[5] > lag[40])
+})
 test('minute-only study freezes the next prediction before conditioning and rejects ambiguous matches', () => {
   const a = { id: 0, day: 'D', minute: 10, station: 'A', dest: 'D', next: 'B' }
   const b = { ...a, id: 1, minute: 12, station: 'B', next: 'C' }

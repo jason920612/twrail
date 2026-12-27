@@ -1,10 +1,12 @@
 import { runtimeModel, predictRuntime, updateRuntime } from './interval-runtime.js'
 import { condition } from './quantized.js'
+import { metroTiming } from './metro.js'
 
 // All inputs to this learner are minute bins. Score against a separate array
 // only after every prediction, including next-station forecasts, is frozen.
 export function predictMinutes(input, route, core) {
   const grids = new Map()
+  const timedGrids = new Map()
   const incoming = new Map(),
     sections = new Map(),
     pools = new Map(),
@@ -12,7 +14,12 @@ export function predictMinutes(input, route, core) {
     counts = new Map()
   const key = (r) => [r.day, r.dest, r.station, r.minute].join('/')
   for (const r of input) counts.set(key(r), (counts.get(key(r)) || 0) + 1)
-  const sorted = input.slice().sort((a, b) => a.minute - b.minute || key(a).localeCompare(key(b)))
+  const sorted = input
+    .slice()
+    .sort(
+      (a, b) =>
+        String(a.day).localeCompare(String(b.day)) || a.minute - b.minute || key(a).localeCompare(key(b)),
+    )
   for (const r of sorted) {
     if (!r.station || !r.dest || !r.next || counts.get(key(r)) !== 1) continue
     const origin = [r.day, r.dest, r.station].join('/')
@@ -21,7 +28,8 @@ export function predictMinutes(input, route, core) {
       (p) => r.minute > p.minute && Math.abs(60 * (r.minute - p.minute) - p.base) <= 85,
     )
     let estimate = { center: r.minute * 60 + 30, sigma: 17.32 },
-      departure = estimate
+      departure = estimate,
+      timedDeparture = estimate
     if (candidates.length === 1) {
       const p = candidates[0]
       incoming.set(
@@ -30,7 +38,10 @@ export function predictMinutes(input, route, core) {
       )
       estimate = condition(r.minute, p.forecast, core, 1000, false)
       departure = updateRuntime(p, r.minute, core)
+      timedDeparture = updateRuntime(p.timed, r.minute, core)
       results.set(r.id, {
+        timedCurrent: timedDeparture.center,
+        timedNext: Math.round(p.timed.interval.center),
         intervalCurrent: departure.center,
         intervalNext: Math.round(p.interval.center),
         current: estimate.center,
@@ -68,10 +79,18 @@ export function predictMinutes(input, route, core) {
     if (!grids.has(k)) grids.set(k, runtimeModel(base))
     const grid = grids.get(k)
     const interval = predictRuntime(grid, departure)
+    if (!timedGrids.has(k))
+      timedGrids.set(k, runtimeModel(metroTiming(route, r.station, r.next)?.total ?? base, 10))
+    const timedGrid = timedGrids.get(k)
+    const timed = {
+      departure: timedDeparture,
+      grid: timedGrid,
+      interval: predictRuntime(timedGrid, timedDeparture),
+    }
     const dest = [r.day, r.dest, r.next].join('/')
     incoming.set(dest, [
       ...(incoming.get(dest) || []).filter((o) => r.minute - o.minute <= 6),
-      { interval, departure, grid, forecast, section, pool, minute: r.minute, base },
+      { timed, interval, departure, grid, forecast, section, pool, minute: r.minute, base },
     ])
   }
   return results
@@ -99,10 +118,21 @@ export function study(rows, route, core) {
     id,
   }))
   const estimates = predictMinutes(masked, route, core)
-  const errors = { intervalCurrent: [], intervalNext: [], zero: [], midpoint: [], current: [], next: [] }
+  const errors = {
+    timedCurrent: [],
+    timedNext: [],
+    intervalCurrent: [],
+    intervalNext: [],
+    zero: [],
+    midpoint: [],
+    current: [],
+    next: [],
+  }
   let covered = 0
   for (const [id, p] of estimates) {
     const at = rows[id].at
+    errors.timedCurrent.push(Math.abs(at - p.timedCurrent))
+    errors.timedNext.push(Math.abs(at - p.timedNext))
     errors.intervalCurrent.push(Math.abs(at - p.intervalCurrent))
     errors.intervalNext.push(Math.abs(at - p.intervalNext))
     errors.zero.push(at % 60)

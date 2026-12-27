@@ -1,4 +1,6 @@
 import { refreshToei, tokyoData } from './toei.mjs'
+import { receiptStudy, forwardBatch, forwardStats } from '../src/receipt-study.js'
+import { downloadTimes } from './metro-times.mjs'
 import { study, distinctUpdates } from '../src/minute-study.js'
 import { normalizeHSR } from '../src/hsr.js'
 import {
@@ -261,6 +263,19 @@ async function update(region) {
   busy[region] = null
 }
 const route = geometry(network)
+const timingCache = 'local/metro-times.json'
+async function refreshTiming() {
+  const saved = read(timingCache, null)
+  if (saved?.times) route.metroTimes = saved.times
+  if (saved && Date.now() - saved.at < 7 * 86400000) return
+  try {
+    const times = await downloadTimes(network)
+    save(timingCache, { at: Date.now(), times })
+    route.metroTimes = times
+  } catch {
+    // Keep the last complete table, or the bundled offline copy.
+  }
+}
 const audits = {
   tw: read('local/precision-tw.json', newAudit()),
   jp: read('local/precision-jp.json', newAudit()),
@@ -333,7 +348,15 @@ async function auditPredictions(region) {
   save('local/precision-' + region + '.json', audit)
 }
 
-const metro = read('local/metro.json', blankMetro())
+// Vite can overlap two config loads. Share ingestion, deduplication and
+// frozen predictions until the previous request has fully committed.
+const metroSession = (globalThis[Symbol.for('twrail.metro.' + process.cwd())] ??= {
+  metro: read('local/metro.json', blankMetro()),
+  forward: read('local/metro-forward.json', {}),
+  requested: 0,
+  issue: '',
+})
+const { metro, forward } = metroSession
 // Score only closed minutes after the ingestion window.
 let lastStudy
 function blindStats(now) {
@@ -345,9 +368,14 @@ function blindStats(now) {
     .readFileSync(file, 'utf8')
     .trim()
     .split('\n')
-    .flatMap((line) => JSON.parse(line).raw)
+    .flatMap((line) => {
+      const snap = JSON.parse(line)
+      return snap.raw.map((r) => ({ ...r, received: snap.at / 1000 }))
+    })
     .filter((r) => r.at < 60 * Math.floor((now / 1000 - 120) / 60))
-  const { reports, matched, errors } = study(distinctUpdates(rows), route, rail)
+  const distinct = distinctUpdates(rows)
+  const { reports, matched, errors } = study(distinct, route, rail)
+  const receipt = receiptStudy(distinct, route, rail)
   const score = (xs) =>
     xs.length
       ? {
@@ -366,14 +394,23 @@ function blindStats(now) {
     baseline: score(errors.midpoint),
     intervalCurrent: score(errors.intervalCurrent),
     intervalNext: score(errors.intervalNext),
+    timedCurrent: score(errors.timedCurrent),
+    timedNext: score(errors.timedNext),
+    receipt: {
+      n: receipt.plain.length,
+      plain: score(receipt.plain),
+      corrected: score(receipt.corrected),
+      current: score(receipt.current),
+      baseline: score(receipt.baseline),
+    },
   }
   return lastStudy
 }
-let metroBusy,
-  metroIssue = ''
 async function refreshMetro() {
-  if (metroBusy) return metroBusy
-  metroBusy = (async () => {
+  if (metroSession.busy) return metroSession.busy
+  if (Date.now() - metroSession.requested < 30000) return
+  metroSession.requested = Date.now()
+  metroSession.busy = (async () => {
     try {
       const rows = await (
         await get('https://tcgmetro.blob.core.windows.net/stationnames/stations.json')
@@ -384,19 +421,23 @@ async function refreshMetro() {
       if (raw.length)
         fs.appendFileSync('local/blind-' + date(now) + '.jsonl', JSON.stringify({ at: now, raw }) + '\n')
       if (raw.length) save('local/metro.json', metro)
+      if (raw.length) {
+        forwardBatch(forward, raw, now / 1000, route, rail)
+        save('local/metro-forward.json', forward)
+      }
       if (metro.at > last) {
         fs.appendFileSync(
           'local/metro-' + date(now) + '.jsonl',
           JSON.stringify({ at: now, trips: metroTrips(metro, now, route, rail) }) + '\n',
         )
       }
-      metroIssue = ''
+      metroSession.issue = ''
     } catch {
-      metroIssue = '暫時無法更新北捷'
+      metroSession.issue = '暫時無法更新北捷'
     }
   })()
-  await metroBusy
-  metroBusy = null
+  await metroSession.busy
+  metroSession.busy = null
 }
 function pastMetro(day, when) {
   const file = 'local/metro-' + day + '.jsonl'
@@ -409,6 +450,10 @@ function pastMetro(day, when) {
   return []
 }
 export function setup(server) {
+  refreshTiming()
+  const timingTimer = setInterval(refreshTiming, 86400000)
+  timingTimer.unref()
+  server.httpServer?.once('close', () => clearInterval(timingTimer))
   refreshToei(rail, route)
   const tokyoTimer = setInterval(() => refreshToei(rail, route), 31000)
   tokyoTimer.unref()
@@ -535,10 +580,15 @@ export function setup(server) {
         trains: [],
       }
       if (!jp) {
-        await metroBusy
+        await metroSession.busy
         result.metro =
           when < Date.now() - 90000 ? pastMetro(day, when) : metroTrips(metro, when, route, rail)
-        result.metroStats = { ...metroStats(metro), issue: metroIssue, blind: blindStats(Date.now()) }
+        result.metroStats = {
+          ...metroStats(metro),
+          issue: metroSession.issue,
+          blind: blindStats(Date.now()),
+          forward: forwardStats(forward),
+        }
         const [today, yesterday] = await Promise.all([
           schedule(day),
           schedule(date(when - 86400000)).catch(() => []),

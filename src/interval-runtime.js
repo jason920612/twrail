@@ -12,11 +12,11 @@ function cdf(z) {
     (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))))
   return z < 0 ? tail : 1 - tail
 }
-export function runtimeModel(base) {
+export function runtimeModel(base, spread = 18) {
   const grid = []
   for (let delta = -75; delta <= 75; delta += 3) {
     if (base + delta < 30) continue
-    grid.push({ seconds: base + delta, weight: Math.exp(-0.5 * (delta / 18) ** 2) })
+    grid.push({ seconds: base + delta, weight: Math.exp(-0.5 * (delta / spread) ** 2) })
   }
   return grid
 }

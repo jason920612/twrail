@@ -1532,6 +1532,35 @@ function metroCard() {
   const m = data?.metroStats
   if (!m || w || jp) return ''
   const b = m.blind
+  const r = b?.receipt
+  const metric = (x, n) => x.mae + ' 秒 · ' + ((100 * x.hits) / n).toFixed(1) + '%'
+  const f = m.forward
+  const forward = f
+    ? card(
+        '<h3>北捷 · 即時預測驗證</h3>' +
+          group('已核對 / 等待配對', f.n + ' / ' + f.pending + ' 筆') +
+          (f.n
+            ? '<small>平均絕對誤差 · 15 秒內比例</small>' +
+              group('預測下一筆 · 分鐘', metric(f.plain, f.n)) +
+              group('加入收件時間', metric(f.corrected, f.n)) +
+              group('下一筆誤差 P95', f.plain.p95 + ' → ' + f.corrected.p95 + ' 秒')
+            : '') +
+          '<p>後端先保存預測，再核對後續回報。保留最近 5,000 筆提前至少 30 秒的配對，未配對者不計。只驗證來源更新時間。</p>',
+      )
+    : ''
+  const receipt = r?.n
+    ? card(
+        '<h3>北捷 · 收件時間校正</h3>' +
+          group('提前至少 30 秒', r.n + ' 筆') +
+          '<small>平均絕對誤差 · 15 秒內比例</small>' +
+          group('當前回報 · 分鐘', metric(r.baseline, r.n)) +
+          group('當前回報 · 加入收件時間', metric(r.current, r.n)) +
+          group('下一筆 · 分鐘', metric(r.plain, r.n)) +
+          group('下一筆 · 加入收件時間', metric(r.corrected, r.n)) +
+          group('下一筆誤差 P95', r.plain.p95 + ' → ' + r.corrected.p95 + ' 秒') +
+          '<p>按實際收件順序重播，同批資料不互相預測。兩組都隱藏來源秒數，校正組另用本機收件時間。僅衡量回報時間偏差。</p>',
+      )
+    : ''
   const score = (x) => x.mae + ' 秒 · ' + ((100 * x.hits) / b.matched).toFixed(1) + '%'
   const experiment = b
     ? card(
@@ -1544,12 +1573,18 @@ function metroCard() {
               group('已知分鐘 · 區間學習', score(b.intervalCurrent)) +
               group('預測下一筆 · 原模型', score(b.next)) +
               group('預測下一筆 · 區間學習', score(b.intervalNext)) +
-              group('下一筆誤差 P95', b.next.p95 + ' → ' + b.intervalNext.p95 + ' 秒')
+              (b.timedNext
+                ? group('已知分鐘 · 站間秒數校正', score(b.timedCurrent)) +
+                  group('預測下一筆 · 站間秒數校正', score(b.timedNext)) +
+                  group('下一筆誤差 P95', b.intervalNext.p95 + ' → ' + b.timedNext.p95 + ' 秒')
+                : '')
             : '<p>等待相鄰站回報</p>') +
           '<p>只核對可配對的更新時間。資料以分鐘輸入，秒數留作評分。無法代表真實到站精度。</p>',
       )
     : ''
   return (
+    forward +
+    receipt +
     experiment +
     card(
       '<h3>台北捷運 · 進站推估</h3>' +

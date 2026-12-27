@@ -1,4 +1,5 @@
 import { compareToei } from './toei-benchmark.mjs'
+import { receiptStudy } from '../src/receipt-study.js'
 import { study, distinctUpdates } from '../src/minute-study.js'
 import fs from 'node:fs'
 import { geometry } from '../src/engine.js'
@@ -36,7 +37,8 @@ const records = [],
   blind = []
 for (const file of fs.readdirSync('local').sort()) {
   if (/^blind-\d+\.jsonl$/.test(file)) {
-    for (const snap of load('local/' + file)) for (const row of snap.raw) blind.push({ ...row, day: file })
+    for (const snap of load('local/' + file))
+      for (const row of snap.raw) blind.push({ ...row, day: file, received: snap.at / 1000 })
   }
   const match = /^tw(\d{8})\.jsonl$/.exec(file)
   if (match && fs.existsSync('local/' + match[1] + '.json')) {
@@ -133,6 +135,9 @@ console.log(
   JSON.stringify(
     {
       tokyo: compareToei(route, core, report),
+      receipt: Object.fromEntries(
+        Object.entries(receiptStudy(distinctUpdates(blind), route, core)).map(([k, v]) => [k, report(v)]),
+      ),
       tdx,
       growth,
       tracked: measure(records),
