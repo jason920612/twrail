@@ -1,14 +1,8 @@
+import { study } from '../src/minute-study.js'
 import fs from 'node:fs'
 import { geometry } from '../src/engine.js'
 const route = geometry(JSON.parse(fs.readFileSync('public/network.json')))
-import {
-  blankFilter,
-  distinctReports,
-  profiles,
-  updateFilter,
-  advance,
-  condition,
-} from '../src/quantized.js'
+import { blankFilter, distinctReports, profiles, updateFilter, advance } from '../src/quantized.js'
 import { predicted } from '../src/risk.js'
 const core = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync('public/rail.wasm'))).exports
 const load = (file) =>
@@ -28,9 +22,20 @@ const report = (values) =>
       }
     : null
 const buckets = { decay: [], carry: [], filtered: [] }
-const secondErrors = { zero: [], midpoint: [], sequence: [] }
-const records = []
+
+const records = [],
+  blind = []
 for (const file of fs.readdirSync('local').sort()) {
+  if (/^blind-\d+\.jsonl$/.test(file)) {
+    const seen = new Set()
+    for (const snap of load('local/' + file))
+      for (const row of snap.raw) {
+        const key = [row.at, row.station, row.dest].join('/')
+        if (row.station && seen.has(key)) continue
+        seen.add(key)
+        blind.push({ ...row, day: file })
+      }
+  }
   const match = /^tw(\d{8})\.jsonl$/.exec(file)
   if (match && fs.existsSync('local/' + match[1] + '.json')) {
     const trips = load('local/' + match[1] + '.json')[0]
@@ -96,63 +101,6 @@ for (const file of fs.readdirSync('local').sort()) {
     }
   }
 }
-const incoming = new Map(),
-  samples = new Map(),
-  future = [],
-  pools = new Map(),
-  counts = new Map()
-const signature = (r) => [r.day, r.dest, r.station, r.minute].join('/')
-for (const r of records) counts.set(signature(r), (counts.get(signature(r)) || 0) + 1)
-for (const r of records.sort((a, b) => a.day.localeCompare(b.day) || a.minute - b.minute)) {
-  // Re-match using only the reporting minute, route and station. The visitor
-  // never receives the run ID inferred by the live second-resolution tracker.
-  if (counts.get(signature(r)) !== 1) continue
-  const keyIn = [r.day, r.dest, r.station].join('/')
-  const candidates = (incoming.get(keyIn) || []).filter((p) => {
-    const elapsed = (r.minute - p.minute) * 60
-    const estimate = 54 + route(p.station, r.station).len / 16
-    return elapsed > 0 && Math.abs(elapsed - estimate) <= 85
-  })
-  const prev = candidates.length === 1 ? candidates[0] : null
-  if (prev)
-    incoming.set(
-      keyIn,
-      incoming.get(keyIn).filter((x) => x !== prev),
-    )
-  let inferred
-  if (prev && prev.minute < r.minute) {
-    const key = prev.station + '-' + r.station
-    const durations = samples.get(key) || []
-    const metres = route(prev.station, r.station).len
-    const band = Math.round(metres / 500),
-      pool = pools.get(band) || []
-    const expected = 54 + metres / 16
-    const transit =
-      (expected * 3 + durations.reduce((x, y) => x + y, 0) + 2 * (pool.length ? mean(pool) : expected)) /
-      (5 + durations.length)
-    const prior = { center: prev.center + transit, sigma: Math.max(15, Math.hypot(prev.sigma, 18)) }
-    future.push(Math.abs(Math.round(prior.center) - r.at))
-    pools.set(band, [...pool, (r.minute - prev.minute) * 60].slice(-100))
-    inferred = condition(r.minute, prior, core, 1000, false)
-    if (prior) {
-      secondErrors.zero.push(r.at - r.minute * 60)
-      secondErrors.midpoint.push(Math.abs(r.at - (r.minute * 60 + 30)))
-      secondErrors.sequence.push(Math.abs(r.at - inferred.center))
-    }
-    durations.push((r.minute - prev.minute) * 60)
-    samples.set(key, durations.slice(-50))
-  }
-  const keyOut = [r.day, r.dest, r.next].join('/')
-  incoming.set(keyOut, [
-    ...(incoming.get(keyOut) || []).filter((x) => r.minute - x.minute <= 6),
-    {
-      station: r.station,
-      minute: r.minute,
-      center: inferred?.center ?? r.minute * 60 + 30,
-      sigma: inferred?.sigma ?? 17.32,
-    },
-  ])
-}
 const tdx = {}
 for (const [method, xs] of Object.entries(buckets)) {
   const loss = (a, b) => (xs.length ? +mean(xs.map((x) => Math.max(0, a - x, x - b))).toFixed(2) : null)
@@ -163,13 +111,8 @@ for (const [method, xs] of Object.entries(buckets)) {
     unionGap: loss(-30, 60),
   }
 }
-const metro = Object.fromEntries(
-  Object.entries(secondErrors).map(([method, errors]) => [method, report(errors)]),
-)
-console.log(
-  JSON.stringify(
-    { tdx, metro, metroNextReport: report(future), metroObservations: records.length },
-    null,
-    2,
-  ),
-)
+function measure(rows) {
+  const { errors, ...stats } = study(rows, route, core)
+  return { ...stats, ...Object.fromEntries(Object.entries(errors).map(([k, v]) => [k, report(v)])) }
+}
+console.log(JSON.stringify({ tdx, tracked: measure(records), beforeTracking: measure(blind) }, null, 2))

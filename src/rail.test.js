@@ -320,3 +320,25 @@ test('emergency braking overrides automatic approach and doors inhibit traction'
   assert.equal(c.command, '煞車 B15')
   assert.equal(c.speed, core.drive(100, 0, 15, 300))
 })
+import { predictMinutes, study } from './minute-study.js'
+test('minute-only study freezes the next prediction before conditioning and rejects ambiguous matches', () => {
+  const a = { id: 0, day: 'D', minute: 10, station: 'A', dest: 'D', next: 'B' }
+  const b = { ...a, id: 1, minute: 12, station: 'B', next: 'C' }
+  const path = () => ({ len: 1056 })
+  const run = (rows) => predictMinutes(rows, path, core)
+  const x = run([a, b]).get(1)
+  const y = run([a, { ...b, minute: 13 }]).get(1)
+  assert.equal(x.next, 750)
+  assert.equal(y.next, x.next)
+  assert.notEqual(x.current, y.current)
+  assert.deepEqual(run([b, a]).get(1), x)
+  assert.equal(run([a, b, { ...b, id: 2 }]).size, 0)
+  assert.equal(run([a, { ...a, id: 2, minute: 11 }, b]).size, 0)
+  const rows = [
+    { ...a, at: 600 },
+    { ...b, at: 725 },
+  ]
+  const z = study(rows, path, core)
+  assert.equal(z.errors.next[0], 25)
+  assert.equal(study([{ ...a, at: 659 }, rows[1]], path, core).errors.next[0], 25)
+})

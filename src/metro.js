@@ -39,6 +39,7 @@ function section(state, from, to, route, core) {
   return core.forecast(Math.min(600, base), model?.value || 0, Math.min(model?.n || 0, 100), 0)
 }
 export function ingestMetro(state, rows, now, network, route, core) {
+  const blind = []
   const reports = rows.map((row) => ({ ...row, at: offset(row.UpdateTime) })).sort((a, b) => a.at - b.at)
   for (const row of reports) {
     const { at } = row
@@ -48,6 +49,9 @@ export function ingestMetro(state, rows, now, network, route, core) {
     if (state.seen[key]) continue
     state.seen[key] = at
     const options = resolve(network, row)
+    // Before linking trips or using the exact time to choose a path.
+    const pathOnly = options.length === 1 ? options[0].path : null
+    blind.push({ at: at / 1000, station: pathOnly?.[0], next: pathOnly?.[1], dest: pathOnly?.at(-1) })
     const matches = []
     for (const option of options) {
       const [s] = option.path
@@ -90,6 +94,7 @@ export function ingestMetro(state, rows, now, network, route, core) {
   }
   state.runs = state.runs.filter((r) => now - r.at < Math.min(300000, (r.eta + 65) * 1000))
   for (const [k, t] of Object.entries(state.seen)) if (now - t > 300000) delete state.seen[k]
+  return blind
 }
 export function metroTrips(state, now, route, core) {
   if (!state || now < state.at - 5000 || now - state.at > 150000) return []

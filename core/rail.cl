@@ -156,3 +156,12 @@ fn cruise implements Cruise {
        t>1000000-ramp ? 1000000-(1000000-t)*(1000000-t)*500000/(ramp*(1000000-ramp)) :
        (2*t-ramp)*500000/(1000000-ramp);
 }
+// Minute-only study. Express durations in milliseconds to keep pooled averages
+// precise. Three physical and two pooled pseudo-observations stabilize cold starts.
+intent SectionPrior<i64>(physical:0..3600000,pool:0..3600000,total:0..180000000,count:0..50) -> 0..40000000 {
+    uses [];
+    ensures result == (3*physical+2*pool+total)/(5+count);
+}
+fn sectionPrior implements SectionPrior {
+    return [physical,pool,total,count] = (3*physical+2*pool+total)/(5+count);
+}

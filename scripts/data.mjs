@@ -1,3 +1,4 @@
+import { study } from '../src/minute-study.js'
 import { normalizeHSR } from '../src/hsr.js'
 import {
   blankFilter,
@@ -324,6 +325,38 @@ async function auditPredictions(region) {
 }
 
 const metro = read('local/metro.json', blankMetro())
+// Score only closed minutes after the ingestion window.
+let lastStudy
+function blindStats(now) {
+  const day = date(now),
+    file = 'local/blind-' + day + '.jsonl'
+  if (!fs.existsSync(file)) return
+  if (lastStudy?.day === day && now - lastStudy.at < 60000) return lastStudy
+  const rows = fs
+    .readFileSync(file, 'utf8')
+    .trim()
+    .split('\n')
+    .flatMap((line) => JSON.parse(line).raw)
+    .filter((r) => r.at < 60 * Math.floor((now / 1000 - 120) / 60))
+  const { reports, matched, errors } = study(rows, route, rail)
+  const score = (xs) =>
+    xs.length
+      ? {
+          mae: (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(2),
+          hits: xs.filter((x) => x <= 15).length,
+        }
+      : null
+  lastStudy = {
+    day,
+    at: now,
+    reports,
+    matched,
+    current: score(errors.current),
+    next: score(errors.next),
+    baseline: score(errors.midpoint),
+  }
+  return lastStudy
+}
 let metroBusy,
   metroIssue = ''
 async function refreshMetro() {
@@ -335,7 +368,9 @@ async function refreshMetro() {
       ).json()
       const now = Date.now(),
         last = metro.at
-      ingestMetro(metro, rows, now, network, route, rail)
+      const raw = ingestMetro(metro, rows, now, network, route, rail)
+      if (raw.length)
+        fs.appendFileSync('local/blind-' + date(now) + '.jsonl', JSON.stringify({ at: now, raw }) + '\n')
       if (metro.at > last) {
         save('local/metro.json', metro)
         fs.appendFileSync(
@@ -486,7 +521,7 @@ export function setup(server) {
         await metroBusy
         result.metro =
           when < Date.now() - 90000 ? pastMetro(day, when) : metroTrips(metro, when, route, rail)
-        result.metroStats = { ...metroStats(metro), issue: metroIssue }
+        result.metroStats = { ...metroStats(metro), issue: metroIssue, blind: blindStats(Date.now()) }
         const [today, yesterday] = await Promise.all([
           schedule(day),
           schedule(date(when - 86400000)).catch(() => []),

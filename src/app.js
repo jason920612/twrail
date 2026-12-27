@@ -1200,14 +1200,32 @@ function precisionCard() {
 function metroCard() {
   const m = data?.metroStats
   if (!m || w || jp) return ''
-  return card(
-    '<h3>台北捷運 · 進站推估</h3>' +
-      group('近期推算列車', (data.metro?.length || 0) + ' 班') +
-      group('來源更新', m.at ? hh(localTime(m.at, false)) : '等待資料') +
-      group('相鄰回報偏差 ≤ 15 秒', m.count ? m.hits + ' / ' + m.count : '收集中') +
-      '<p>' +
-      esc(m.issue) +
-      ' 北捷無公開車次編號，採方向與站序配對。此處只比較資料更新時間，無法驗證實際到站。</p>',
+  const b = m.blind
+  const score = (x) => x.mae + ' 秒 · ' + ((100 * x.hits) / b.matched).toFixed(1) + '%'
+  const experiment = b
+    ? card(
+        '<h3>北捷 · 遮秒測試</h3>' +
+          group('配對 / 今日回報', b.matched + ' / ' + b.reports) +
+          (b.matched
+            ? '<small>平均絕對誤差 · 15 秒內比例</small>' +
+              group('固定第 30 秒', score(b.baseline)) +
+              group('已知當前分鐘', score(b.current)) +
+              group('提前預測下一筆', score(b.next))
+            : '<p>等待相鄰站回報</p>') +
+          '<p>只核對可配對的更新時間。資料以分鐘輸入，秒數留作評分。無法代表真實到站精度。</p>',
+      )
+    : ''
+  return (
+    experiment +
+    card(
+      '<h3>台北捷運 · 進站推估</h3>' +
+        group('近期推算列車', (data.metro?.length || 0) + ' 班') +
+        group('來源更新', m.at ? hh(localTime(m.at, false)) : '等待資料') +
+        group('相鄰回報偏差 ≤ 15 秒', m.count ? m.hits + ' / ' + m.count : '收集中') +
+        '<p>' +
+        esc(m.issue) +
+        ' 北捷無公開車次編號，採方向與站序配對。此處只比較資料更新時間，無法驗證實際到站。</p>',
+    )
   )
 }
 
