@@ -284,6 +284,7 @@ test('locked forecasts use only independent arrivals, with an inclusive 15 secon
     n: 2,
     hits: 1,
     p95: 15001,
+    mae:15001,
     max: 15001,
     overdue: 2,
     pending: 0,

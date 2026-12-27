@@ -5,7 +5,7 @@ import { patternCalls } from './jr-service.js'
 import { interchanges } from './planner.js'
 export { plans } from './planner.js'
 import { profiles, inferCalls } from './quantized.js'
-import { applyBias } from './precision.js'
+import { applyBias, biasGroup } from './precision.js'
 import { predictNext } from './model.js'
 export const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
 export const distance = (a, b) =>
@@ -94,7 +94,24 @@ export function point(path, d) {
 export function buildTrips(data, jp, net, route, core) {
   if (data.tokyo) {
     route.toeiFares = data.fares
-    for (const t of data.trains) t.motion = motionTimes(t, route, core)
+    for (const t of data.trains) {
+      t.motion = motionTimes(t, route, core)
+      if (!data.bias) continue
+      const offsets = { ...t.offsets }
+      let changed = false
+      for (const [s, , , seq] of t.calls) {
+        const b = data.bias[biasGroup(t, s)]
+        if (!b?.value || b.n < 3 || seq === t.atSequence) continue
+        offsets[seq] = (offsets[seq] || 0) + b.value
+        changed = true
+      }
+      if (changed) {
+        // Reapply the physical constraints and learn only the effective shift.
+        const corrected = motionTimes({ ...t, offsets }, route, core)
+        t.adjustments = Object.fromEntries(t.calls.map((c, i) => [c[3], corrected[i][1] - t.motion[i][1]]))
+        t.motion = corrected
+      }
+    }
     return data.trains
   }
   const runs = rawTrips(data, jp, net, route, core)

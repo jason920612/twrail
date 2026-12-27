@@ -47,9 +47,17 @@ npm start
 
 每筆到站預測的絕對誤差目標是 **≤ 15 秒**。尚未證明符合此要求。[TDX 資料指引](https://motc-ptx.gitbook.io/tdx-zi-liao-shi-yong-kui-hua-bao-dian/data_notice/public_transportation_data/rail_data) 提醒即時看板有資料延遲。班表、分鐘級誤點、輪詢接收時間和 JR 區間回報都不當成秒級實際到站事件。
 
-後端在每班下一個預估到站前 60 至 300 秒之間保存首次預測，後續修正不改寫評分基準。分析面板顯示最近一萬筆可驗證紀錄的達標數、樣本數、P95、最大誤差、待到站與缺實測筆數。缺少實測時保留 24 小時等待配對。紀錄在 local/precision-tw.json 與 local/precision-jp.json，沙盒完全排除。
+後端保存預估到站前 60 至 300 秒內各停靠站的首次預測。即時列車詳情並列下一站目前估計和首次鎖定時間，後續修正不改寫評分基準。分析頁顯示最近一萬筆可核對紀錄的達標數、平均絕對誤差、P95 和最大誤差，另外列出待到站與缺實測筆數。缺少實測時保留 24 小時等待配對。沙盒、匿名北捷車次和歷史回放不會建立實測預測。
 
-具備授權的獨立秒級到站來源可持續追加至 local/arrivals-tw.jsonl 或 local/arrivals-jp.jsonl，每列一個物件。欄位 type 固定為 arrival，day 為當地營運日 YYYYMMDD 字串，train 為車次字串，station 為 network.json 的站點代碼，actualMs 為 UTC Unix 毫秒，precisionMs 必須大於 0 且不超過 1000，source 為來源標識。只接可信實測，程式無法獨立證明外部檔案真實性。後端自動核對、去重，並按車種和站點學習時間偏差。候選修正須在新觀測改善，累積至少三筆後才套用於未來預測。評分不截斷原始誤差。
+具備授權的獨立秒級到站來源可持續追加至下列本機檔案。每列一個 JSON 物件。欄位 type 固定為 arrival，day 為當地營運日 YYYYMMDD 字串，train 為平台車次字串，station 為 network.json 的站點代碼，actualMs 為 UTC Unix 毫秒整數，precisionMs 為大於 0 且不超過 1000 的數值，source 為來源標識。跨午夜車次的 train 不含顯示用尾碼 ⁻。
+
+| 路網 | 實測輸入 | 評分與學習狀態 | 配對方式 |
+| --- | --- | --- | --- |
+| 台鐵、高鐵 | local/arrivals-tw.jsonl | local/precision-tw.json | 使用原班表營運日，高鐵車次和站碼保留 H 前綴 |
+| JR 關西 | local/arrivals-jp.jsonl | local/precision-jp.json | 平台假設日本時間凌晨四點切換營運日 |
+| 東京都營 | local/arrivals-tokyo.jsonl | local/precision-tokyo.json | 使用 GTFS 營運日、T· 前綴車次和 JT 前綴站碼，另須提供整數 sequence 對應 stop_sequence |
+
+只接可信實測，程式無法獨立證明外部檔案真實性。後端自動核對、去重，台灣和關西依車種與站點、都營依路線與站點學習偏差。候選修正須在新觀測改善，累積至少三筆後才套用於未來預測。評分不截斷原始誤差。高鐵誤差不參與台鐵同步風險計算。
 
 ## 覆蓋與資料限制
 

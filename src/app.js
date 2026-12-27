@@ -1,4 +1,5 @@
 import { noticeIndex } from './notices.js'
+import { predictionKey } from './precision.js'
 import { previewTrack, buildTrack } from './construction.js'
 import { connection, timingBuffer } from './planner.js'
 import { savedNames, saveWorld, readWorld } from './saves.js'
@@ -622,10 +623,11 @@ function render() {
   if (tab === 4 && tokyo && !w) {
     el.innerHTML =
       replayCard() +
+      precisionCard() +
       tokyoCard() +
       card(
         stats(stat('運行中', list.length), stat('營運路線', lines().length)) +
-          '<p>依車站和路線學習回報偏差，每組至少五筆且歷史測試有改善才套用校正。尚無獨立到站秒數。</p>',
+          '<p>依車站和路線學習回報偏差，每組至少五筆且歷史測試有改善才套用校正。官方回報修訂與獨立到站實測分開評分。</p>',
       )
     return
   }
@@ -1019,11 +1021,20 @@ function telemetry() {
     detail()
     return
   }
+  const audit = !w && live && data.precision
+  const locked = audit?.locked?.[predictionKey(v.t, v.i + 1, audit.day)]
   $('#telemetry').innerHTML =
     stats(
       stat('推估 km/h', Math.round(v.speed * 3.6)),
       stat('推估到站', hh((v.t.motion || v.t.calls)[v.i + 1][1])),
     ) +
+    (locked
+      ? '<p>首次鎖定 ' +
+        hh(localTime(locked[0], jp)) +
+        ' · 預估到站 ' +
+        hh(localTime(locked[1], jp)) +
+        '</p>'
+      : '') +
     (!w && v.t.bounds ? '<p>推估範圍 ' + v.t.bounds[v.i + 1].map(hh).join(' – ') + '</p>' : '') +
     (w
       ? '<small>載客 ' +
@@ -1909,6 +1920,7 @@ function precisionCard() {
       group('實測達標率', p.n ? ((100 * p.hits) / p.n).toFixed(1) + '%' : '尚無秒級實測') +
       group('達標 / 可核對', p.hits + ' / ' + p.n) +
       group('等待到站 / 缺實測', p.pending + ' / ' + p.overdue) +
+      (p.mae != null ? group('平均絕對誤差', p.mae / 1000 + ' 秒') : '') +
       (p.n ? group('第 95 百分位 / 最大誤差', p.p95 / 1000 + ' / ' + p.max / 1000 + ' 秒') : '') +
       '<p>預測於預估到站前 1 至 5 分鐘鎖定。只有獨立秒級到站紀錄才列入評分。模型推估可能超過 15 秒。</p>',
   )

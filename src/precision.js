@@ -1,32 +1,79 @@
 // A forecast is immutable once published. The scorer never evaluates a revision
 // produced with the same timestamp or the observation that it is trying to predict.
 export const newAudit = () => ({ pending: {}, history: [], seen: {}, unverified: 0, bias: {} })
+export function previousService(trips, day) {
+  return trips
+    .filter((t) => t.calls.at(-1)[1] >= 86400)
+    .map((t) => ({
+      ...t,
+      day,
+      id: t.id + '⁻',
+      calls: t.calls.map(([s, a, d, ...rest]) => [s, a - 86400, d - 86400, ...rest]),
+    }))
+}
+export const biasGroup = (t, station) => [t.toei ? '都營' + t.number : t.kind, station].join('|')
+function arrivalKey(day, train, station, sequence) {
+  if (
+    ![day, train, station].every((x) => typeof x === 'string' && x.length && !x.includes('|')) ||
+    !/^\d{8}$/.test(day)
+  )
+    return
+  const key = [day, train, station]
+  if (train.startsWith('T·')) {
+    if (!Number.isSafeInteger(sequence) || sequence < 0) return
+    key.push(sequence)
+  }
+  return key.join('|')
+}
+export function predictionKey(t, i, day) {
+  const [station, , , sequence] = t.calls[i]
+  return arrivalKey(t.day || day, t.id.replace(/⁻$/, ''), station, t.toei ? sequence : undefined)
+}
+export function liveAudit(audit, now, day) {
+  const locked = {}
+  for (const [key, f] of Object.entries(audit.pending)) {
+    if (f.expected >= now - 300000 && f.issued <= now) locked[key] = [f.issued, f.expected]
+  }
+  return { ...summary(audit, now), day, locked }
+}
+export function traValidation(audit) {
+  const recent = audit.history.filter((h) => !h.id.split('|')[1].startsWith('H')).slice(-50)
+  return {
+    n: recent.length,
+    recentMiss: recent.length ? recent.filter((h) => !h.ok).length / recent.length : null,
+  }
+}
 export function lockPredictions(audit, trips, issued, midnight, day) {
   for (const t of trips) {
-    const next = t.calls.slice(1).find(([, arrival]) => midnight + arrival * 1000 > issued)
-    if (!next) continue
-    const [station, arrival] = next
-    const expected = midnight + arrival * 1000
-    const lead = expected - issued
-    if (lead < 60000 || lead > 300000) continue
-    const id = [day, t.id, station].join('|')
-    if (audit.seen[id] || audit.pending[id]) continue
-    const group = t.kind + '|' + station
-    audit.pending[id] = { issued, expected, group, correction: t.adjustments?.[station] || 0 }
+    if (t.metro || t.cancelled || (t.toei && !t.motion)) continue
+    const times = t.motion || t.calls
+    for (let i = 1; i < times.length; i++) {
+      const [station, arrival] = times[i]
+      const expected = midnight + arrival * 1000
+      const lead = expected - issued
+      if (!Number.isSafeInteger(expected) || lead < 60000 || lead > 300000) continue
+      const sequence = t.toei ? t.calls[i][3] : undefined
+      const id = predictionKey(t, i, day)
+      if (!id || audit.seen[id] || audit.pending[id]) continue
+      const group = biasGroup(t, station)
+      audit.pending[id] = { issued, expected, group, correction: t.adjustments?.[sequence ?? station] || 0 }
+    }
   }
 }
 export function evaluate(audit, events, now, core) {
   for (const e of events) {
     if (
+      !e ||
       e.type !== 'arrival' ||
       !Number.isSafeInteger(e.actualMs) ||
       e.actualMs > now ||
+      !Number.isFinite(e.precisionMs) ||
       !(e.precisionMs > 0 && e.precisionMs <= 1000) ||
-      !e.source ||
-      typeof e.source !== 'string'
+      typeof e.source !== 'string' ||
+      !e.source.trim()
     )
       continue
-    const id = [e.day, e.train, e.station].join('|'),
+    const id = arrivalKey(e.day, e.train, e.station, e.sequence),
       f = audit.pending[id]
     if (!f || audit.seen[id] || e.actualMs <= f.issued || Math.abs(e.actualMs - f.expected) > 86400000)
       continue
@@ -39,6 +86,7 @@ export function evaluate(audit, events, now, core) {
       expected: f.expected,
       actual: e.actualMs,
       source: e.source,
+      precisionMs: e.precisionMs,
       error,
       ok,
     })
@@ -69,6 +117,7 @@ export function summary(audit, now) {
   return {
     n,
     hits,
+    mae: n ? Math.round(errors.reduce((a, b) => a + b, 0) / n) : null,
     overdue: audit.unverified + due,
     pending: pending.length - due,
     max: n ? errors.at(-1) : null,
@@ -81,7 +130,7 @@ export function applyBias(trips, bias) {
   for (const t of trips) {
     for (let i = 1; i < t.calls.length; i++) {
       const call = t.calls[i],
-        b = bias[t.kind + '|' + call[0]]
+        b = bias[biasGroup(t, call[0])]
       if (!b || b.n < 3 || !b.value) continue
       const min = t.calls[i - 1][2] + 1 - call[1],
         max = (t.calls[i + 1]?.[1] ?? Infinity) - 1 - call[2]

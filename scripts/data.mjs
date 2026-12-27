@@ -1,4 +1,5 @@
 import { refreshNotices, noticesAt } from './notices.mjs'
+import { noticeIndex } from '../src/notices.js'
 import { replayDay, metroAt, replayInfo } from './replay.mjs'
 import { dailyPatterns } from './jr-patterns.mjs'
 import { serviceClass } from '../src/jr-service.js'
@@ -11,7 +12,14 @@ import { study, distinctUpdates } from '../src/minute-study.js'
 import { normalizeHSR } from '../src/hsr.js'
 import { blankFilter, updateFilter, distinctReports, strategy } from '../src/quantized.js'
 import { blankMetro, ingestMetro, metroTrips, metroStats } from '../src/metro.js'
-import { newAudit, lockPredictions, evaluate, summary } from '../src/precision.js'
+import {
+  newAudit,
+  lockPredictions,
+  evaluate,
+  liveAudit,
+  traValidation,
+  previousService,
+} from '../src/precision.js'
 import { buildTrips, geometry } from '../src/engine.js'
 import { jpId, corridors, combineReports } from '../src/japan.js'
 import { assess, record, predicted, allowed } from '../src/risk.js'
@@ -296,6 +304,7 @@ async function refreshTiming() {
 const audits = {
   tw: read('local/precision-tw.json', newAudit()),
   jp: read('local/precision-jp.json', newAudit()),
+  tokyo: read('local/precision-tokyo.json', newAudit()),
 }
 let cacheDay, cacheFilter
 function secondsState(day, trains, when) {
@@ -340,7 +349,7 @@ function recentTW(snap, when) {
 }
 async function auditPredictions(region) {
   const jp = region === 'jp',
-    h = jp ? 9 : 8,
+    h = region === 'tw' ? 8 : 9,
     audit = audits[region]
   const file = 'local/arrivals-' + region + '.jsonl'
   const events = []
@@ -356,9 +365,20 @@ async function auditPredictions(region) {
   const now = Date.now(),
     day = date(now, h),
     midnight = now - ((now + h * 3600000) % 86400000)
-  const snap = jp ? latest.jp : recentTW(latest.tw, now)
+  const snap = jp ? latest.jp : region === 'tw' ? recentTW(latest.tw, now) : null
   evaluate(audit, events, now, rail)
-  if (!jp || (snap?.at && now - snap.at <= 300000)) {
+  if (region === 'tokyo') {
+    const data = await tokyoData(now, rail)
+    const trips = buildTrips({ ...data, bias: audit.bias }, true, network, route, rail)
+    const alerts = noticeIndex(noticesAt('tokyo', now, true).items, network, route, trips)
+    lockPredictions(
+      audit,
+      alerts ? trips.filter((t) => !alerts.forTrain(t).cancelled) : trips,
+      Date.now(),
+      midnight,
+      day,
+    )
+  } else if (!jp || (snap?.at && now - snap.at <= 300000)) {
     const data = {
       model,
       snap,
@@ -368,13 +388,20 @@ async function auditPredictions(region) {
     }
     if (!jp) {
       data.delayState = secondsState(day, data.trains, now).trains
-      data.hsr = read('local/hsr-' + day + '.json', [])
+      const yesterday = date(now - 86400000)
+      data.trains = data.trains.concat(previousService(read('local/' + yesterday + '.json', []), yesterday))
+      data.hsr = highSpeed(day, yesterday)
       data.when = now
     }
     const trains = buildTrips(data, jp, network, route, rail)
-    lockPredictions(audit, trains, Date.now(), midnight, day)
+    lockPredictions(audit, trains, Date.now(), midnight, jp ? date(now, 5) : day)
   }
   save('local/precision-' + region + '.json', audit)
+}
+function highSpeed(day, yesterday) {
+  return read('local/hsr-' + day + '.json', []).concat(
+    previousService(read('local/hsr-' + yesterday + '.json', []), yesterday),
+  )
 }
 
 // Vite can overlap two config loads. Share ingestion, deduplication and
@@ -507,7 +534,7 @@ export function setup(server) {
         at: latest.tw?.at,
         delays: Object.fromEntries((latest.tw?.rows || []).map((t) => [t.id, t.delay])),
       })
-      risk = assess(state, clock, model, rail, summary(audits.tw, clock))
+      risk = assess(state, clock, model, rail, traValidation(audits.tw))
       const scheduleNow = await schedule(day)
       const budget = read('local/budget.json', {})
       risk.used = budget.day === day ? budget.used : 0
@@ -543,7 +570,7 @@ export function setup(server) {
         save('local/risk.json', updated)
         const now = Date.now()
         risk = fleetDecision(
-          { ...risk, ...assess(updated, now, model, rail, summary(audits.tw, now)) },
+          { ...risk, ...assess(updated, now, model, rail, traValidation(audits.tw)) },
           secondsState(day, scheduleNow, now),
           scheduleNow,
           now,
@@ -553,7 +580,7 @@ export function setup(server) {
     } catch {
       if (risk) risk.unavailable = true
     } finally {
-      await Promise.allSettled(['jp', 'tw'].map(auditPredictions))
+      await Promise.allSettled(['jp', 'tw', 'tokyo'].map(auditPredictions))
       working = false
     }
   }
@@ -576,6 +603,10 @@ export function setup(server) {
         Math.abs(Date.now() - when) < 90000
       if (params.get('region') === 'tokyo') {
         const result = await tokyoData(when, rail, !liveView)
+        if (liveView) {
+          result.precision = liveAudit(audits.tokyo, Date.now(), result.day)
+          result.bias = audits.tokyo.bias
+        }
         result.notices = noticesAt('tokyo', when, liveView)
         return res.end(JSON.stringify(result))
       }
@@ -598,7 +629,7 @@ export function setup(server) {
         day,
         risk: jp || !liveView ? null : risk,
         replay,
-        precision: liveView ? summary(audits[r], Date.now()) : undefined,
+        precision: liveView ? liveAudit(audits[r], Date.now(), jp ? date(when, 5) : day) : undefined,
         jrWindows: jp ? (liveView ? windowStats(jrWindows) : snap.jrStats) : undefined,
         bias: liveView ? audits[r].bias : undefined,
         calibrated: liveView ? latest[r]?.at : replay.source,
@@ -622,17 +653,8 @@ export function setup(server) {
           schedule(day),
           schedule(date(when - 86400000)).catch(() => []),
         ])
-        result.hsr = read('local/hsr-' + day + '.json', [])
-        const prevHighSpeed = read('local/hsr-' + date(when - 86400000) + '.json', [])
-        result.hsr.push(
-          ...prevHighSpeed
-            .filter((t) => t.calls.at(-1)[1] >= 86400)
-            .map((t) => ({
-              ...t,
-              id: t.id + '⁻',
-              calls: t.calls.map(([s, a, d]) => [s, a - 86400, d - 86400]),
-            })),
-        )
+        const previous = date(when - 86400000)
+        result.hsr = highSpeed(day, previous)
         result.hsrStatus = result.hsr.length
           ? '已快取'
           : read('local/hsr-attempt.json', {}).issue || '無此日快取'
@@ -640,16 +662,7 @@ export function setup(server) {
         const filter = secondsState(day, today, when)
         result.delayState = filter.trains
         result.intervalScore = { ...filter.losses, latest: filter.latest, method: strategy(filter.losses) }
-        result.trains = [
-          ...today,
-          ...yesterday
-            .filter((t) => t.calls.at(-1)[1] >= 86400)
-            .map((t) => ({
-              ...t,
-              id: t.id + '⁻',
-              calls: t.calls.map(([s, a, d]) => [s, a - 86400, d - 86400]),
-            })),
-        ]
+        result.trains = today.concat(previousService(yesterday, previous))
       }
       res.end(JSON.stringify(result))
     } catch (e) {
