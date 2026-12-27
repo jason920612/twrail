@@ -1,5 +1,6 @@
 import { noticeIndex } from './notices.js'
 import { predictionKey } from './precision.js'
+import { rideTarget, watchRide } from './ride-check.js'
 import { previewTrack, buildTrack } from './construction.js'
 import { connection, timingBuffer, passengerArrival, passedStop } from './planner.js'
 import { savedNames, saveWorld, readWorld } from './saves.js'
@@ -1013,6 +1014,9 @@ function detail() {
       ? ' · 前車 ' + esc(t.constraint.leader) + ' 影響約 ' + Math.ceil(t.constraint.seconds / 60) + ' 分'
       : '') +
     '</p>' +
+    (live && !w && rideTarget(v, data.precision, net.stops, Date.now())
+      ? btn('rideCheck', '車上定位核對下一站', 'full')
+      : '') +
     (c
       ? '<hr>' +
         row(btn('manual', c.manual ? '自動駕駛' : '手動駕駛'), btn('doors', c.doors ? '關門' : '開門')) +
@@ -1218,6 +1222,81 @@ function modal(html) {
   $('#modal').innerHTML = html
   $('dialog').showModal()
 }
+const rideChecks = new Map()
+const rideRegion = () => (tokyo ? 'tokyo' : jp ? 'jp' : 'tw')
+const rideLabels = { inside: '區間全在 15 秒內', outside: '區間全在 15 秒外', uncertain: '跨過 15 秒界線' }
+let stopRide
+function endRide() {
+  stopRide?.()
+  stopRide = undefined
+}
+$('dialog').addEventListener('close', endRide)
+window.addEventListener('pagehide', endRide)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && stopRide) {
+    endRide()
+    $('dialog').close()
+  }
+})
+function checkRide() {
+  const v = list.find((x) => x.t.id === selected)
+  const target = live && !w && rideTarget(v, data.precision, net.stops, Date.now())
+  if (!target) return toast('尚無可核對的下一站預測')
+  const region = rideRegion()
+  const id = region + '|' + target.key
+  const stamp = (ms) => hh(localTime(ms, jp)) + '.' + String(ms % 1000).padStart(3, '0')
+  if (rideChecks.has(id)) return toast('本站已核對，請至學習與分析查看')
+  modal(
+    '<h2>車上定位核對</h2>' +
+      group('車次 / 下一站', esc(target.train) + ' · ' + name(target.station)) +
+      group('首次鎖定的預估到站', hh(localTime(target.expected, jp))) +
+      '<p>只在已搭上這班車時啟用。保持此視窗開啟，裝置會依速度和站距辨識停車。關閉、切到背景、偵測完成或滿 10 分鐘就停止。</p>' +
+      '<p>平台不傳送或儲存定位座標。比較結果只留在這個分頁，重新整理即清除。定位可能誤判臨時停車，不列入正式實測，也不調整全網預測。</p>' +
+      '<div id="rideStatus" role="status"></div><button class="full primary" id="rideStart">我已上車，啟用定位</button><button class="full" id="rideClose">取消</button>',
+  )
+  const status = $('#rideStatus'),
+    start = $('#rideStart'),
+    close = $('#rideClose')
+  close.onclick = () => {
+    endRide()
+    $('dialog').close()
+  }
+  start.onclick = () => {
+    if (stopRide || !live || w || region !== rideRegion() || Date.now() - target.issued > 600000) {
+      status.textContent = '這筆預測已過期，請重新選取列車。'
+      return
+    }
+    start.remove()
+    close.textContent = '停止定位並關閉'
+    status.textContent = '等待定位授權與連續定位…'
+    stopRide = watchRide(
+      navigator.geolocation,
+      target,
+      core,
+      (message, done) => {
+        status.textContent = message
+        if (done) {
+          endRide()
+          close.textContent = '關閉'
+        }
+      },
+      (result, signal) => {
+        endRide()
+        close.textContent = '關閉'
+        rideChecks.set(id, { region, ...result })
+        status.innerHTML =
+          group('偵測停車區間', stamp(signal.left) + ' – ' + stamp(signal.right)) +
+          group(
+            '可能絕對偏差',
+            (result.low / 1000).toFixed(3) + ' – ' + (result.high / 1000).toFixed(3) + ' 秒',
+          ) +
+          '<p>' +
+          rideLabels[result.verdict] +
+          '，已停止定位。</p>'
+      },
+    )
+  }
+}
 function create() {
   modal(
     '<h2>建立沙盒世界</h2>' +
@@ -1409,6 +1488,11 @@ document.addEventListener('click', async (e) => {
   }
   if (act === 'plan') plan()
   if (act === 'track') trackPlan(+id)
+  if (act === 'rideCheck') checkRide()
+  if (act === 'clearRideChecks') {
+    for (const [key, x] of rideChecks) if (x.region === rideRegion()) rideChecks.delete(key)
+    render()
+  }
   if (act === 'switchConnection') switchConnection()
   if (act === 'untrack') stopJourney()
   if (act === 'notices') {
@@ -1965,14 +2049,26 @@ function jrCard() {
 function precisionCard() {
   if (w || !data.precision) return ''
   const p = data.precision
-  return card(
-    '<h3>到站誤差目標 · ≤ 15 秒</h3>' +
-      group('實測達標率', p.n ? ((100 * p.hits) / p.n).toFixed(1) + '%' : '尚無秒級實測') +
-      group('達標 / 可核對', p.hits + ' / ' + p.n) +
-      group('等待到站 / 缺實測', p.pending + ' / ' + p.overdue) +
-      (p.mae != null ? group('平均絕對誤差', p.mae / 1000 + ' 秒') : '') +
-      (p.n ? group('第 95 百分位 / 最大誤差', p.p95 / 1000 + ' / ' + p.max / 1000 + ' 秒') : '') +
-      '<p>預測於預估到站前 1 至 5 分鐘鎖定。只有獨立秒級到站紀錄才列入評分。模型推估可能超過 15 秒。</p>',
+  const rides = [...rideChecks.values()].filter((x) => x.region === rideRegion())
+  const device = card(
+    '<h3>車上定位 · 本分頁</h3>' +
+      (rides.length
+        ? Object.entries(rideLabels)
+            .map(([k, label]) => group(label, rides.filter((x) => x.verdict === k).length + ' 筆'))
+            .join('') + btn('clearRideChecks', '清除此路網的定位核對結果', 'full')
+        : '<p>搭車時，選取已有下一站鎖定預測的即時列車，從詳情啟用定位核對。預設關閉。</p>') +
+      '<p>只對照裝置偵測的停車時間，定位或站點辨識可能有誤。</p>',
+  )
+  return (
+    card(
+      '<h3>到站誤差目標 · ≤ 15 秒</h3>' +
+        group('實測達標率', p.n ? ((100 * p.hits) / p.n).toFixed(1) + '%' : '尚無秒級實測') +
+        group('達標 / 可核對', p.hits + ' / ' + p.n) +
+        group('等待到站 / 缺實測', p.pending + ' / ' + p.overdue) +
+        (p.mae != null ? group('平均絕對誤差', p.mae / 1000 + ' 秒') : '') +
+        (p.n ? group('第 95 百分位 / 最大誤差', p.p95 / 1000 + ' / ' + p.max / 1000 + ' 秒') : '') +
+        '<p>預測於預估到站前 1 至 5 分鐘鎖定。只有獨立秒級到站紀錄才列入評分。模型推估可能超過 15 秒。</p>',
+    ) + device
   )
 }
 
