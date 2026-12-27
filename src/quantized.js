@@ -1,3 +1,4 @@
+import { trafficAhead, trafficDelay, trafficSample, useTraffic } from './tra-traffic.js'
 // Bayes update over seconds. Bin semantics must be explicit: timestamp
 // truncation is known for masked benchmarks, unknown for TDX delay reports.
 export function condition(minute, prior, core, truncateWeight = 500, nonnegative = true) {
@@ -48,16 +49,55 @@ export function profiles(trips) {
     if (arr.length >= 5) refs.set(k, arr.sort((a, b) => a - b)[Math.floor(arr.length * 0.25)])
   return refs
 }
-export function advance(t, state, index, refs, core) {
+// Locate a reported station on the physical route without inserting a
+// passenger call. The inverse uses the same acceleration curve as the map.
+export function reportPoint(t, station, route, core) {
+  const index = t.calls.findIndex((c) => c[0] === station)
+  if (index >= 0) {
+    const [, arr, dep] = t.calls[index]
+    return { index, arr, dep, offset: 0 }
+  }
+  if (!route) return null
+  let point = null
+  for (let i = 0; i < t.calls.length - 1; i++) {
+    const [from, , start] = t.calls[i],
+      [to, end] = t.calls[i + 1]
+    if (end - start < 2) continue
+    const path = route(from, to, t.coast)
+    const k = path.sections.findIndex((s) => s.endsWith('-' + station))
+    if (k < 0 || k === path.sections.length - 1 || !path.len) continue
+    if (point) return null
+    let metres = 0
+    for (const edge of path.sections.slice(0, k + 1)) {
+      const [a, b] = edge.split('-')
+      metres += route(a, b, t.coast).len
+    }
+    if (!(metres > 0 && metres < path.len)) continue
+    let lo = 0,
+      hi = 10000
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (core.motion(mid) * path.len < metres * 10000) lo = mid + 1
+      else hi = mid
+    }
+    const offset = Math.max(1, Math.min(end - start - 1, Math.round(((end - start) * lo) / 10000)))
+    point = { index: i, offset, arr: start + offset, dep: start + offset }
+  }
+  return point
+}
+export function advance(t, state, index, refs, core, offset = 0) {
   let delay = state.center,
     spread = state.sigma
-  for (let j = state.index + 1; j <= index; j++) {
+  for (let j = state.index + 1; j <= index + (offset ? 1 : 0); j++) {
     const [a, arr, dep] = t.calls[j - 1],
       [b, end] = t.calls[j]
-    const duration = Math.min(86400, Math.max(0, end - dep))
-    const typical = refs.get([t.kind, a, b].join('|')) ?? duration
-    const dwell = Math.min(180, Math.max(0, dep - arr))
-    delay -= core.recovery(Math.min(86400, delay), duration, Math.max(typical, duration - 60), dwell)
+    const full = Math.min(86400, Math.max(0, end - dep))
+    const skip = j === state.index + 1 ? state.offset || 0 : 0
+    const duration = Math.max(0, (j > index ? offset : full) - skip)
+    const typical = refs.get([t.kind, a, b].join('|')) ?? full
+    const slack = Math.round((Math.max(0, Math.min(60, full - typical)) * duration) / Math.max(1, full))
+    const dwell = skip ? 0 : Math.min(180, Math.max(0, dep - arr))
+    delay -= core.recovery(Math.min(86400, delay), duration, duration - slack, dwell)
     spread = Math.hypot(spread, Math.sqrt(duration * 0.85 + 36))
   }
   return { center: delay, sigma: spread }
@@ -92,9 +132,11 @@ export function distinctReports(rows) {
   }
   return [...byId.values()].filter(Boolean)
 }
-export function growingDelay(t, state, index, core) {
-  if (!state.growth || index <= state.index) return state.minute * 60
-  const horizon = Math.min(600, Math.max(0, t.calls[index][1] - t.calls[state.index][2]))
+export function growingDelay(t, state, index, core, offset = 0) {
+  if (!state.growth || index < state.index || (index === state.index && offset <= (state.offset || 0)))
+    return state.minute * 60
+  const target = offset ? t.calls[index][2] + offset : t.calls[index][1]
+  const horizon = Math.min(600, Math.max(0, target - t.calls[state.index][2] - (state.offset || 0)))
   return state.minute * 60 + core.growth(state.growth, state.elapsed, horizon)
 }
 export function useGrowth(stats) {
@@ -106,7 +148,7 @@ export function useGrowth(stats) {
     stats.trend < 0.95 * Math.min(stats.carry, stats.filter)
   )
 }
-export function updateFilter(filter, trips, snap, core) {
+export function updateFilter(filter, trips, snap, core, route) {
   if (!snap?.at || filter.at >= snap.at) return
   const refs = profiles(trips),
     byId = new Map(trips.map((t) => [t.id, t]))
@@ -125,27 +167,64 @@ export function updateFilter(filter, trips, snap, core) {
   })
   const enabled = useGrowth(comparison)
   const tod = (snap.at / 1000 + 28800) % 86400
+  const latest = (filter.latest = {
+    at: snap.at,
+    received: snap.rows.length,
+    accepted: 0,
+    passing: 0,
+    n: 0,
+    miss: 0,
+    selected: 0,
+    carry: 0,
+  })
+  const sync = (losses.sync ??= {
+    n: 0,
+    baseline: 0,
+    updated: 0,
+    better: 0,
+    worse: 0,
+    baselineMiss: 0,
+    updatedMiss: 0,
+  })
+  // Preserve the model as it stood immediately before this download.
+  // At the next distinct observation we can test skipping this batch.
+  const shadow = {}
+  const samples = []
+  const traffic = (losses.traffic ??= {
+    n: 0,
+    raw: 0,
+    candidate: 0,
+    miss: 0,
+    rawMiss: 0,
+    better: 0,
+    worse: 0,
+  })
+  const enabledTraffic = useTraffic(traffic)
   for (const row of distinctReports(snap.rows)) {
     const t = byId.get(row.id)
     if (!t || !Number.isInteger(row.delay) || row.delay < 0 || row.delay > 240) continue
-    const index = t.calls.findIndex(([s]) => s === row.station)
-    if (index < 0) continue
-    const [s, arr, dep] = t.calls[index]
+    const point = reportPoint(t, row.station, route, core)
+    if (!point) continue
+    const { index, arr, dep, offset } = point
+    const s = row.station
     if (tod < arr + row.delay * 60 - 180 || tod > dep + row.delay * 60 + 1800) continue
     const old = filter.trains[row.id]
-    if (old && old.index === index && old.minute === row.delay) continue
-    if (old && index < old.index) continue
+    const moved = old && (index > old.index || (index === old.index && offset > (old.offset || 0)))
+    if (old && !moved && (old.station !== s || old.minute === row.delay)) continue
+    latest.accepted++
+    if (offset) latest.passing++
+    if (old) shadow[row.id] = { ...old }
     let prior = null,
       growth = 0,
       elapsed = 1
     if (old && snap.at - old.at < 5400000) {
-      prior = advance(t, old, index, refs, core)
-      if (index > old.index && Math.abs(tod - arr - row.delay * 60) <= 900) {
+      prior = advance(t, old, index, refs, core, offset)
+      if (moved && Math.abs(tod - arr - row.delay * 60) <= 900) {
         losses.n++
         losses.carry += gap(old.minute * 60, row.delay)
         losses.filtered += gap(prior.center, row.delay)
         const baseline = selectDelay(prior.center, old.minute, method)
-        const trend = growingDelay(t, old, index, core)
+        const trend = growingDelay(t, old, index, core, offset)
         if (old.growth) {
           comparison.n++
           const err = gap(trend, row.delay),
@@ -159,8 +238,50 @@ export function updateFilter(filter, trips, snap, core) {
           if (err < carry) comparison.wins++
           if (err > carry) comparison.losses++
         }
-        losses.selected += gap(enabled && old.growth ? trend : baseline, row.delay)
+        const base = enabled && old.growth ? trend : baseline
+        const extra = trafficDelay(old, index, s)
+        if (extra) {
+          const raw = gap(base, row.delay),
+            candidate = gap(base + extra, row.delay)
+          traffic.n++
+          traffic.raw += raw
+          traffic.candidate += candidate
+          traffic.miss += Number(candidate > 15)
+          traffic.rawMiss += Number(raw > 15)
+          traffic.better += Number(candidate < raw)
+          traffic.worse += Number(candidate > raw)
+        }
+        const selected = gap(base + (enabledTraffic ? extra : 0), row.delay)
+        losses.selected += selected
+        latest.n++
+        latest.miss += Number(selected > 15)
+        latest.selected += selected
+        latest.carry += gap(old.minute * 60, row.delay)
+        const previous = filter.shadow?.[row.id]
+        if (previous && old.at === filter.at && snap.at - previous.at < 5400000) {
+          const skipped =
+            previous.method === 'growth'
+              ? growingDelay(t, previous, index, core, offset)
+              : selectDelay(
+                  advance(t, previous, index, refs, core, offset).center,
+                  previous.minute,
+                  previous.method,
+                )
+          const other = gap(
+            skipped + (previous.useTraffic ? trafficDelay(previous, index, s) : 0),
+            row.delay,
+          )
+          sync.n++
+          sync.baseline += other
+          sync.updated += selected
+          sync.better += Number(selected < other)
+          sync.worse += Number(selected > other)
+          sync.baselineMiss += Number(other > 15)
+          sync.updatedMiss += Number(selected > 15)
+        }
         elapsed = Math.max(1, Math.floor((snap.at - old.at) / 1000))
+        if (route && elapsed >= 60 && elapsed <= 1800)
+          samples.push(trafficSample(t, old, { station: s, index, minute: row.delay }, route))
         if (elapsed >= 60 && row.delay - old.minute >= 2) growth = (row.delay - old.minute) * 60
       }
       prior.sigma = Math.hypot(prior.sigma, Math.sqrt((snap.at - old.at) / 1000) * 0.6)
@@ -171,6 +292,7 @@ export function updateFilter(filter, trips, snap, core) {
       growth,
       elapsed,
       index,
+      offset,
       station: s,
       minute: row.delay,
       at: snap.at,
@@ -178,8 +300,15 @@ export function updateFilter(filter, trips, snap, core) {
     }
   }
   filter.at = snap.at
-  for (const state of Object.values(filter.trains))
+  filter.shadow = shadow
+  for (const [id, state] of Object.entries(filter.trains)) {
     state.method = state.growth && useGrowth(comparison) ? 'growth' : strategy(losses)
+    state.traffic =
+      route && samples.length && state.at === snap.at
+        ? trafficAhead(byId.get(id), state, samples, route, core)
+        : null
+    state.useTraffic = useTraffic(traffic)
+  }
 }
 export const blankFilter = () => ({ at: 0, trains: {} })
 export function inferCalls(t, state, refs, core, now) {
@@ -194,9 +323,10 @@ export function inferCalls(t, state, refs, core, now) {
     const lo = i === state.index ? Math.min(state.low, est.center - width) : est.center - width
     const hi = i === state.index ? Math.max(state.high, est.center + width) : est.center + width
     const selected =
-      state.method === 'growth'
+      (state.useTraffic ? trafficDelay(state, i, s) : 0) +
+      (state.method === 'growth'
         ? growingDelay(t, state, i, core)
-        : selectDelay(est.center, state.minute, state.method)
+        : selectDelay(est.center, state.minute, state.method))
     bounds.push([Math.max(0, Math.min(selected - width, lo)) + a, Math.max(selected + width, hi) + a])
     calls.push([s, a + selected, d + selected])
   }

@@ -5,16 +5,7 @@ import { receiptStudy, forwardBatch, forwardStats } from '../src/receipt-study.j
 import { downloadTimes } from './metro-times.mjs'
 import { study, distinctUpdates } from '../src/minute-study.js'
 import { normalizeHSR } from '../src/hsr.js'
-import {
-  blankFilter,
-  updateFilter,
-  distinctReports,
-  advance,
-  profiles,
-  selectDelay,
-  growingDelay,
-  strategy,
-} from '../src/quantized.js'
+import { blankFilter, updateFilter, distinctReports, strategy } from '../src/quantized.js'
 import { blankMetro, ingestMetro, metroTrips, metroStats } from '../src/metro.js'
 import { newAudit, lockPredictions, evaluate, summary } from '../src/precision.js'
 import { buildTrips, geometry } from '../src/engine.js'
@@ -305,13 +296,17 @@ function secondsState(day, trains, when) {
   if (!fs.existsSync(file)) return {}
   const historical = when < Date.now() - 90000
   const key = day + ':' + fs.statSync(file).size
-  if (!historical && cacheDay === key) return cacheFilter
+  if (!historical && cacheDay === key && cacheFilter.available <= when) return cacheFilter
   const filter = blankFilter()
+  let available = 0
   for (const line of fs.readFileSync(file, 'utf8').trim().split('\n')) {
     const snap = JSON.parse(line)
-    if (snap.at <= when) updateFilter(filter, trains, snap, rail)
+    available = Math.max(available, snap.at, snap.received || 0)
+    if (snap.at <= when && (snap.received ?? snap.at) <= when)
+      updateFilter(filter, trains, snap, rail, route)
   }
-  if (!historical) {
+  if (!historical && available <= when) {
+    filter.available = available
     cacheDay = key
     cacheFilter = filter
   }
@@ -497,12 +492,12 @@ export function setup(server) {
         delays: Object.fromEntries((latest.tw?.rows || []).map((t) => [t.id, t.delay])),
       })
       risk = assess(state, clock, model, rail, summary(audits.tw, clock))
-      const active = (await schedule(day)).filter(
-        (t) => t.calls[0][1] <= sec && t.calls.at(-1)[2] > sec,
-      ).length
+      const scheduleNow = await schedule(day)
+      const active = scheduleNow.filter((t) => t.calls[0][1] <= sec && t.calls.at(-1)[2] > sec).length
       const budget = read('local/budget.json', {})
       risk.used = budget.day === day ? budget.used : 0
       risk.active = active
+      risk.next = Math.max(budget.next || 0, read('local/tdx-limit.json', {}).next || 0)
       const needsHSR =
         !fs.existsSync('local/hsr-' + day + '.json') && read('local/hsr-attempt.json', {}).day !== day
       const calibrate = allowed(risk, budget, clock)
@@ -513,6 +508,7 @@ export function setup(server) {
       }
       if (clock < read('local/tdx-limit.json', {}).next) return
       save('local/budget.json', { day, used: ++risk.used, next: clock + 300000 })
+      risk.next = clock + 300000
       if (needsHSR && !calibrate) {
         save('local/hsr-attempt.json', { day })
         try {
@@ -525,27 +521,13 @@ export function setup(server) {
         }
         return
       }
-      const scheduleNow = await schedule(day)
-      const before = secondsState(day, scheduleNow, clock)
-      const refs = profiles(scheduleNow)
       await update('tw')
       if (latest.tw?.at > (state.at || 0)) {
-        const estimates = {}
-        for (const row of latest.tw.rows) {
-          const prior = before.trains?.[row.id]
-          if (!prior) continue
-          const t = scheduleNow.find((t) => t.id === row.id)
-          const i = t?.calls.findIndex(([s]) => s === row.station)
-          if (i >= prior.index)
-            estimates[row.id] =
-              prior.method === 'growth'
-                ? growingDelay(t, prior, i, rail)
-                : selectDelay(advance(t, prior, i, refs, rail).center, prior.minute, prior.method)
-        }
-        const updated = record(state, latest.tw, risk, estimates)
+        const result = secondsState(day, scheduleNow, Date.now()).latest
+        const updated = record(state, latest.tw, risk, result ?? {})
         save('local/risk.json', updated)
         risk = { ...risk, ...assess(updated, Date.now(), model, rail, summary(audits.tw, clock)) }
-      }
+      } else risk.unavailable = true
     } catch {
       if (risk) risk.unavailable = true
     } finally {
@@ -648,7 +630,7 @@ export function setup(server) {
         result.when = when
         const filter = secondsState(day, today, when)
         result.delayState = filter.trains
-        result.intervalScore = { ...filter.losses, method: strategy(filter.losses) }
+        result.intervalScore = { ...filter.losses, latest: filter.latest, method: strategy(filter.losses) }
         result.trains = [
           ...today,
           ...yesterday

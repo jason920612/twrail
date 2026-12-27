@@ -8,6 +8,24 @@ import { world, step, positions, addTrip, addTrack } from './sandbox.js'
 const core = new WebAssembly.Instance(new WebAssembly.Module(readFileSync('public/rail.wasm'))).exports
 const net = JSON.parse(readFileSync('public/network.json'))
 const route = geometry(net)
+test('Risk is continuous across sparse age bands, pools reversals and never falls as data ages', () => {
+  const state = {
+    at: 1000000,
+    rapid: 0.4,
+    bins: {
+      'interval15-10-volatile': { miss: 30, n: 100 },
+      'interval15-20-volatile': { miss: 25, n: 100 },
+      'interval15-40-volatile': { miss: 48, n: 100 },
+    },
+  }
+  const at = (minutes) => assess(state, state.at + minutes * 60000, fresh(), core)
+  assert.equal(at(0).risk, 0)
+  assert.equal(at(4).due, false)
+  for (let minute = 1; minute <= 120; minute++) assert.ok(at(minute).risk >= at(minute - 1).risk)
+  for (const boundary of [5, 10, 20, 40, 80])
+    assert.ok(Math.abs(at(boundary).risk - at(boundary - 0.001).risk) < 0.001)
+  assert.ok(at(90).due)
+})
 import { timingBuffer, connection } from './planner.js'
 import { terminalRuntime, learnTerminal } from './interval-runtime.js'
 test('Terminal reports omit through-station dwell and share only past minute evidence', () => {
@@ -293,6 +311,101 @@ test('validated station corrections preserve arrival order and overrun risk rais
 })
 
 import { condition, blankFilter, updateFilter, distinctReports, gap, strategy } from './quantized.js'
+import { reportPoint, advance, inferCalls } from './quantized.js'
+import { trafficAhead, trafficDelay, trafficSample, useTraffic } from './tra-traffic.js'
+const expressTest = {
+  id: 'E',
+  kind: '自強',
+  calls: [
+    ['A', 28710, 28800],
+    ['D', 29400, 29430],
+    ['E', 29580, 29580],
+  ],
+}
+const testTrack = (a, b) => {
+  const names = 'ABCDE',
+    start = names.indexOf(a),
+    end = names.indexOf(b)
+  const sections = []
+  for (let i = start; i !== end; i += Math.sign(end - start))
+    sections.push(names[i] + '-' + names[i + Math.sign(end - start)])
+  return { sections, len: 1000 * sections.length }
+}
+test('TRA through reports advance in order without creating a passenger stop or double counting dwell', () => {
+  const t = expressTest,
+    f = blankFilter()
+  const feed = (station, at, delay = 0) =>
+    updateFilter(f, [t], { at: at * 1000, rows: [{ id: t.id, station, delay }] }, core, testTrack)
+  const b = reportPoint(t, 'B', testTrack, core)
+  const c = reportPoint(t, 'C', testTrack, core)
+  assert.ok(b.offset > 200 && b.offset < 230 && c.offset > b.offset)
+  assert.equal(reportPoint(t, 'X', testTrack, core), null)
+  feed('B', b.offset)
+  assert.equal(f.latest.passing, 1)
+  feed('C', c.offset)
+  assert.equal(f.latest.n, 1)
+  assert.equal(f.trains.E.station, 'C')
+  feed('B', c.offset + 30)
+  assert.equal(f.latest.accepted, 0)
+  const state = { ...f.trains.E, center: 120, method: 'filter' }
+  const projected = advance(t, state, 1, new Map(), core)
+  assert.equal(projected.center, 120)
+  const { calls } = inferCalls(t, state, new Map(), core, f.at)
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    ['A', 'D', 'E'],
+  )
+  assert.equal(calls[1][1], 29520)
+  assert.equal(plans([{ ...t, calls }], 'A', 'B', 0, testTrack, core).length, 0)
+})
+test('Matched changes alone score the TDX gate and the no-sync comparison is frozen before the following update', () => {
+  const t = expressTest,
+    f = blankFilter()
+  const feed = (station, at, delay) =>
+    updateFilter(f, [t], { at: at * 1000, rows: [{ id: 'E', station, delay }] }, core, testTrack)
+  feed('A', 10, 0)
+  feed('C', 630, 4)
+  assert.equal(f.losses.sync.n, 0)
+  feed('D', 850, 4)
+  assert.equal(f.losses.sync.n, 1)
+  assert.ok(f.losses.sync.updated < f.losses.sync.baseline)
+  const state = record(
+    { at: 630000, delays: { E: 4, F: 0 } },
+    {
+      at: 850000,
+      rows: [
+        { id: 'E', delay: 4 },
+        { id: 'F', delay: 70 },
+      ],
+    },
+    { age: 5, key: 'test', risk: 0.61 },
+    f.latest,
+  )
+  assert.equal(state.bins.test.n, 1)
+  assert.equal(state.bins.test.miss, f.latest.miss)
+  assert.equal(state.last.risk, 0.61)
+})
+test('Only previous trains on the same directed track can contribute spillover', () => {
+  const a = { index: 0, station: 'A', minute: 0 }
+  const sample = trafficSample(expressTest, a, { station: 'D', index: 1, minute: 6 }, testTrack)
+  const next = { ...expressTest, id: 'next' }
+  assert.equal(trafficAhead(expressTest, a, [sample], testTrack, core), null)
+  const traffic = trafficAhead(next, a, [sample], testTrack, core)
+  assert.equal(trafficDelay({ ...a, traffic }, 0, 'B'), 60)
+  assert.equal(trafficDelay({ ...a, traffic }, 1, 'D'), 180)
+  const reversed = {
+    ...next,
+    calls: [
+      ['D', 28800, 28800],
+      ['A', 29400, 29400],
+    ],
+  }
+  assert.equal(trafficAhead(reversed, { ...a, station: 'D' }, [sample], testTrack, core), null)
+  assert.equal(core.sharedDelay(14400, 1000000, 1000000), 300)
+  const score = { n: 20, raw: 500, candidate: 400, miss: 3, rawMiss: 2, better: 10, worse: 2 }
+  assert.equal(useTraffic(score), false)
+  assert.equal(useTraffic({ ...score, miss: 2 }), true)
+})
 import { blankMetro, ingestMetro, metroTrips } from './metro.js'
 test('minute interval inference respects known truncation, unknown rounding, and independent evidence', () => {
   const earliest = condition(2, { center: 123, sigma: 7 }, core, 1000, false)

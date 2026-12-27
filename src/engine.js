@@ -112,7 +112,9 @@ function rawTrips(data, jp, net, route, core) {
         state &&
         data.when >= state.at &&
         data.when - state.at < 5400000 &&
-        t.calls[state.index]?.[0] === state.station &&
+        (state.offset
+          ? t.calls[state.index + 1]?.[1] > t.calls[state.index]?.[2] + state.offset
+          : t.calls[state.index]?.[0] === state.station) &&
         (!live?.station || (live.station === state.station && live.delay === state.minute))
       ) {
         const { calls, bounds } = inferCalls(t, state, refs, core, data.when)
@@ -120,7 +122,13 @@ function rawTrips(data, jp, net, route, core) {
           ...t,
           calls,
           bounds,
-          quantized: { n: state.count, minute: state.minute, station: state.station },
+          quantized: {
+            n: state.count,
+            minute: state.minute,
+            station: state.station,
+            passing: !!state.offset,
+          },
+          sharedDelay: state.useTraffic ? state.traffic?.extra : 0,
           delay: Math.round(state.center / 60),
           observed: live?.station,
           cars: t.kind === '新自強' ? 12 : 8,

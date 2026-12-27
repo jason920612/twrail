@@ -33,6 +33,9 @@ const report = (values) =>
       }
     : null
 const buckets = { decay: [], carry: [], filtered: [] }
+const traCoverage = { stopsOnly: 0, withPassing: 0, accepted: 0, passing: 0 }
+const sync = {}
+const traffic = {}
 
 const trials = []
 const records = [],
@@ -47,6 +50,7 @@ for (const file of fs.readdirSync('local').sort()) {
     const trips = load('local/' + match[1] + '.json')[0]
     const index = new Map(trips.map((t) => [t.id, t]))
     const state = blankFilter(),
+      full = blankFilter(),
       refs = profiles(trips)
     for (const snap of load('local/' + file)) {
       if (snap.at <= state.at) continue
@@ -90,7 +94,15 @@ for (const file of fs.readdirSync('local').sort()) {
         for (const k in forecasts) buckets[k].push(forecasts[k] - row.delay * 60)
       }
       updateFilter(state, trips, snap, core)
+      updateFilter(full, trips, snap, core, route)
+      traCoverage.accepted += full.latest.accepted
+      traCoverage.passing += full.latest.passing
     }
+    traCoverage.stopsOnly += state.losses?.n || 0
+    traCoverage.withPassing += full.losses?.n || 0
+    for (const [key, value] of Object.entries(full.losses?.sync || {})) sync[key] = (sync[key] || 0) + value
+    for (const [key, value] of Object.entries(full.losses?.traffic || {}))
+      traffic[key] = (traffic[key] || 0) + value
   }
   if (/^metro-\d+\.jsonl$/.test(file)) {
     const seen = new Set()
@@ -149,6 +161,21 @@ console.log(
         Object.entries(receiptStudy(distinctUpdates(blind), route, core)).map(([k, v]) => [k, report(v)]),
       ),
       tdx,
+      traCoverage,
+      traffic: traffic.n
+        ? {
+            ...traffic,
+            rawGap: +(traffic.raw / traffic.n).toFixed(2),
+            candidateGap: +(traffic.candidate / traffic.n).toFixed(2),
+          }
+        : null,
+      synchronization: sync.n
+        ? {
+            ...sync,
+            baselineGap: +(sync.baseline / sync.n).toFixed(2),
+            updatedGap: +(sync.updated / sync.n).toFixed(2),
+          }
+        : null,
       growth,
       tracked: measure(records),
       beforeTracking: measure(distinctUpdates(blind)),

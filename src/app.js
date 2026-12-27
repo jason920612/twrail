@@ -3,6 +3,7 @@ import { connection, timingBuffer } from './planner.js'
 import { savedNames, saveWorld, readWorld } from './saves.js'
 import { market, account } from './operator.js'
 import { useGrowth } from './quantized.js'
+import { useTraffic } from './tra-traffic.js'
 import { cockpit, clearCab, setLever } from './cab.js'
 import { inRegion, corridors } from './japan.js'
 import './style.css'
@@ -843,7 +844,12 @@ function detail() {
       : '') +
     (t.observed ? ' · 觀測 ' + name(t.observed) : '') +
     (!w && t.quantized
-      ? '<br>分鐘回報 ' + t.quantized.n + ' 筆 · 最近延誤 ' + t.quantized.minute + ' 分'
+      ? '<br>分鐘回報 ' +
+        t.quantized.n +
+        ' 筆 · 最近延誤 ' +
+        t.quantized.minute +
+        ' 分' +
+        (t.quantized.passing ? '<br>沿途通過 ' + name(t.quantized.station) + ' · 不停靠' : '')
       : '') +
     (!w && t.window?.applied
       ? '<br>站間校正 ' +
@@ -862,6 +868,7 @@ function detail() {
         t.prediction.n +
         ' 筆）'
       : '') +
+    (!w && t.sharedDelay ? '<br>同向前車增延 · 後續預留最多 ' + duration(t.sharedDelay) : '') +
     (t.constraint
       ? ' · 前車 ' + esc(t.constraint.leader) + ' 影響約 ' + Math.ceil(t.constraint.seconds / 60) + ' 分'
       : '') +
@@ -1600,12 +1607,29 @@ init().catch((e) => {
 function riskCard() {
   const r = data.risk
   if (!r || jp || w) return ''
-  const time = data.calibrated ? hh(localTime(data.calibrated, false)) : '無紀錄'
+  const time = r.last?.at || data.calibrated
+  const status =
+    r.used >= 48
+      ? '已達今日上限'
+      : !r.active
+        ? '無行駛中班次'
+        : r.unavailable
+          ? '暫時無法校正'
+          : r.next > Date.now()
+            ? '冷卻至 ' + hh(localTime(r.next, false))
+            : r.due
+              ? '等待同步'
+              : '本機推算中'
   return card(
     '<h3>自動校正 · TDX</h3>' +
       stats(stat('偏移風險', Math.round(r.risk * 100) + '%'), stat('自動請求', r.used + ' / 48')) +
-      group('最近觀測', time) +
-      group('校正門檻', '55%') +
+      group('後端狀態', status) +
+      group('最近觀測', time ? hh(localTime(time, false)) : '無紀錄') +
+      group('校正門檻', Math.round(100 * r.threshold) + '%') +
+      (r.last
+        ? group('上次觸發風險', Math.round(r.last.risk * 100) + '%') +
+          group('上次偏移 / 可核對', r.last.miss + ' / ' + r.last.n + ' 筆')
+        : '') +
       '<p>' +
       (r.initial
         ? '樣本不足，使用初步估計。'
@@ -1739,25 +1763,56 @@ function metroCard() {
 
 function intervalCard() {
   const m = data.intervalScore
-  if (jp || w || !m?.n) return ''
+  if (jp || w || !m?.latest) return ''
+  const s = m.sync
+  const average = (x) => (x / s.n).toFixed(1) + ' 秒'
+  const comparison = s?.n
+    ? card(
+        '<h3>台鐵 · 同步成效</h3>' +
+          group('可比較', s.n + ' 筆') +
+          '<small>略過上次同步 → 使用上次同步</small>' +
+          group('平均區間外偏差', average(s.baseline) + ' → ' + average(s.updated)) +
+          group('超出區間逾 15 秒', s.baselineMiss + ' → ' + s.updatedMiss + ' 筆') +
+          group('改善 / 相同 / 變差', s.better + ' / ' + (s.n - s.better - s.worse) + ' / ' + s.worse) +
+          '<p>只比較同車後續回報。兩組預測在取得這筆回報前就已決定，分鐘區間無法確認實際到站秒數。</p>',
+      )
+    : ''
   const avg = (x) => (x / m.n).toFixed(1) + ' 秒'
-  return card(
-    '<h3>分鐘資料推算</h3>' +
-      group('跨站比較', m.n + ' 筆') +
-      group('沿用誤點 · 區間外偏差', avg(m.carry)) +
-      group('時間模型 · 區間外偏差', avg(m.filtered)) +
-      (m.growth?.n
-        ? group('誤點擴大模型 · ' + m.growth.n + ' 筆', useGrowth(m.growth) ? '啟用' : '觀察中') +
-          group(
-            '同批沿用 / 擴大偏差',
-            (m.growth.carry / m.growth.n).toFixed(1) +
-              ' / ' +
-              (m.growth.trend / m.growth.n).toFixed(1) +
-              ' 秒',
-          )
-        : '') +
-      group('一般策略', { carry: '沿用誤點', filter: '區間推估', blend: '混合估計' }[m.method]) +
-      '<p>計算預測落在下次回報可能範圍外的秒數。落在範圍內記為零，不代表實際誤差為零。</p>',
+  return (
+    comparison +
+    card(
+      '<h3>台鐵 · 分鐘資料推算</h3>' +
+        group('本批採用 / 收到', m.latest.accepted + ' / ' + m.latest.received + ' 筆') +
+        group('其中通過不停靠', m.latest.passing + ' 筆') +
+        (m.n
+          ? group('跨站比較', m.n + ' 筆') +
+            group('沿用誤點 · 區間外偏差', avg(m.carry)) +
+            group('時間模型 · 區間外偏差', avg(m.filtered)) +
+            (m.traffic?.n
+              ? group('同向前車 · ' + m.traffic.n + ' 筆', useTraffic(m.traffic) ? '啟用' : '觀察中') +
+                group(
+                  '原推估 / 前車校正',
+                  (m.traffic.raw / m.traffic.n).toFixed(1) +
+                    ' / ' +
+                    (m.traffic.candidate / m.traffic.n).toFixed(1) +
+                    ' 秒',
+                ) +
+                group('超出區間逾 15 秒', m.traffic.rawMiss + ' → ' + m.traffic.miss + ' 筆')
+              : '') +
+            (m.growth?.n
+              ? group('誤點擴大模型 · ' + m.growth.n + ' 筆', useGrowth(m.growth) ? '啟用' : '觀察中') +
+                group(
+                  '同批沿用 / 擴大偏差',
+                  (m.growth.carry / m.growth.n).toFixed(1) +
+                    ' / ' +
+                    (m.growth.trend / m.growth.n).toFixed(1) +
+                    ' 秒',
+                )
+              : '') +
+            group('一般策略', { carry: '沿用誤點', filter: '區間推估', blend: '混合估計' }[m.method]) +
+            '<p>計算預測落在下次回報可能範圍外的秒數。落在範圍內記為零，不代表實際誤差為零。</p>'
+          : '<p>等待後續回報</p>'),
+    )
   )
 }
 

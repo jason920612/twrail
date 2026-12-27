@@ -240,3 +240,15 @@ intent WindowLoss<i64>(estimate:0..86400000, left:0..86400000, right:0..86400000
 fn windowLoss implements WindowLoss {
     return [estimate,left,right] = estimate<left ? left-estimate : estimate>right ? estimate-right : 0;
 }
+
+// Attribute a fraction of the observed delay increase to a shared directed
+// track segment. Half strength, at most five minutes per prediction.
+intent SharedDelay<i64>(increase:0..14400, overlap:0..1000000, distance:1..1000000) -> 0..300 {
+    uses [];
+    requires overlap <= distance;
+    ensures result == (increase*overlap/(distance*2)>300 ? 300 : increase*overlap/(distance*2));
+}
+fn sharedDelay implements SharedDelay {
+    let share [increase,overlap,distance] = increase*overlap/(distance*2);
+    return [share] = share>300 ? 300 : share;
+}
