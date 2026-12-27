@@ -1,7 +1,13 @@
 // Compare age alone with age plus the last delay band. A hit here means
 // exceeding both plausible minute conventions by more than 15 seconds.
 const band = (minutes) => (minutes >= 5 ? 'late' : minutes > 0 ? 'minor' : 'onTime')
-const empty = () => ({ n: 0, miss: 0, minutes: 0 })
+const empty = () => ({ n: 0, miss: 0, minutes: 0, roots: 0 })
+const threshold = 0.65
+// Legacy archives contain only total exposure. Approximate those days
+// with their own mean interval, never with the current batch's duration.
+function rootSum(bin) {
+  return Number.isFinite(bin.roots) && bin.roots > 0 ? bin.roots : Math.sqrt(bin.n * bin.minutes)
+}
 const keys = ['all', 'onTime', 'minor', 'late']
 // Carry only sufficient statistics across dates. Keep today's observations
 // separate so yesterday's archive can never be counted twice.
@@ -27,8 +33,10 @@ export function seedBands(filter, archives) {
       )
     )
       continue
-    for (const k of keys)
+    for (const k of keys) {
       for (const field of ['n', 'minutes', 'miss']) previous[k][field] += archive[k][field]
+      previous[k].roots += rootSum(archive[k])
+    }
   }
   if (previous.all.n) filter.driftPrior = previous
 }
@@ -40,19 +48,72 @@ function combined(now, previous) {
     n: weight + (now?.n || 0),
     miss: Math.round(previous.miss * scale) + (now?.miss || 0),
     minutes: previous.minutes * scale + (now?.minutes || 0),
+    roots: rootSum(previous) * scale + (now?.roots || 0),
   }
 }
 const chance = (hazard, age) => 1 - Math.exp(-hazard * age)
 function rate(bin, prior, core) {
   if (!bin?.n) return prior
-  const age = bin.minutes / bin.n
+  const age = Math.max(1 / 60, bin.minutes / bin.n)
   const estimate = core.drift(bin.miss, bin.n, Math.round(chance(prior, age) * 10000)) / 10000
   return -Math.log(Math.max(0.0001, 1 - estimate)) / age
 }
+// Anchor the 20 prior observations in core.drift at a fixed horizon.
+// Short, sparse observations should not dominate a long extrapolation.
+const reference = Math.sqrt(20)
+function rootRate(bin, prior, core) {
+  if (!bin?.n) return prior
+  const exposure = (rootSum(bin) + 20 * reference) / (bin.n + 20)
+  const estimate = core.drift(bin.miss, bin.n, Math.round(chance(prior, reference) * 10000)) / 10000
+  return -Math.log(Math.max(0.0001, 1 - estimate)) / exposure
+}
 export function projectedRisk(model, minute, age, core) {
-  const hazard = rate(combined(model?.all, model?.prior?.all), 0.035, core)
+  const all = combined(model?.all, model?.prior?.all)
+  const hazard = rate(all, 0.035, core)
   const bin = combined(model?.[band(minute)], model?.prior?.[band(minute)])
-  return { pooled: chance(hazard, age), specific: chance(rate(bin, hazard, core), age), n: bin?.n || 0 }
+  const root = rootRate(all, 0.035 * reference, core)
+  const specific = chance(rate(bin, hazard, core), age)
+  return {
+    pooled: chance(hazard, age),
+    specific,
+    adjusted: (specific + chance(rootRate(bin, root, core), Math.sqrt(age))) / 2,
+    n: bin?.n || 0,
+  }
+}
+const counts = () => ({ loss: 0, flags: 0, detected: 0 })
+function score(c, probability, miss) {
+  c.loss += (probability - miss) ** 2
+  if (probability >= threshold) {
+    c.flags++
+    c.detected += miss
+  }
+}
+const comparison = () => ({
+  n: 0,
+  batches: 0,
+  miss: 0,
+  original: counts(),
+  adjusted: counts(),
+  selected: counts(),
+})
+function addPair(check, original, adjusted, selected, miss) {
+  check.n++
+  check.miss += miss
+  score(check.original, original, miss)
+  score(check.adjusted, adjusted, miss)
+  score(check.selected, selected, miss)
+}
+// Only probabilities captured before the actual network call enter this
+// running comparison. Offline recalibration cannot rewrite earlier votes.
+export function liveComparison(previous, fleet, outcomes) {
+  const result = previous ? structuredClone(previous) : comparison()
+  const start = result.n
+  for (const { id, miss } of outcomes) {
+    const vote = fleet?.perTrain?.[id]
+    if (vote?.comparable) addPair(result, vote.specific, vote.adjusted, vote.risk, miss)
+  }
+  if (result.n > start) result.batches++
+  return result
 }
 export function learnDrift(filter, samples, core) {
   if (!samples.length) return
@@ -66,41 +127,66 @@ export function learnDrift(filter, samples, core) {
     specific: 0,
     batches: 0,
   })
+  const before = driftSummary(m)
+  const check = (m.check ??= comparison())
+  const initial = check.n
   // All rows from this download use the same previous model.
-  for (const { minute, age, miss } of samples) {
+  for (const { minute, age, miss, decisionAge = age, eligible = true } of samples) {
     const risk = projectedRisk(m, minute, age, core)
     m.pooled += (risk.pooled - miss) ** 2
     m.specific += (risk.specific - miss) ** 2
+    if (eligible && before?.validated && risk.n >= 30 && decisionAge >= 5 && decisionAge < 90) {
+      const vote = decisionAge === age ? risk : projectedRisk(m, minute, decisionAge, core)
+      addPair(check, vote.specific, vote.adjusted, before.useAdjusted ? vote.adjusted : vote.specific, miss)
+    }
   }
+  if (check.n > initial) check.batches++
   for (const { minute, age, miss } of samples) {
     for (const bin of [m.all, m[band(minute)]]) {
       bin.n++
       bin.miss += miss
       bin.minutes += age
+      bin.roots += Math.sqrt(age)
     }
   }
   m.batches++
 }
+const enough = (check) => check?.n >= 100 && check.batches >= 3
+function improves(check) {
+  return (
+    check.adjusted.loss < check.original.loss &&
+    check.adjusted.detected >= check.original.detected &&
+    check.adjusted.flags - check.adjusted.detected <= check.original.flags - check.original.detected
+  )
+}
 export function driftSummary(model) {
   if (!model?.all.n) return
-  const { all, pooled, specific, batches } = model
+  const { all, pooled, specific, batches, check } = model
+  const useAdjusted = enough(check) && improves(check)
   return {
     n: all.n,
     historical: model.prior?.all?.n || 0,
     batches,
     pooled: pooled / all.n,
     specific: specific / all.n,
+    check,
+    useAdjusted,
     validated: all.n >= 100 && batches >= 3 && specific < pooled,
   }
 }
 
+export function activeAt(trip, now, delay) {
+  const sec = (now / 1000 + 28800) % 86400
+  return trip.calls[0][1] <= sec && trip.calls.at(-1)[2] + delay > sec
+}
 // One TrainLiveBoard download covers the whole fleet. Require a sizeable
 // affected cohort and reserve half-hourly capacity for the rest of the day.
 export function fleetDecision(base, filter, trips, now, core) {
   const sec = (now / 1000 + 28800) % 86400
   const summary = driftSummary(filter.drift)
+  if (summary?.useAdjusted && enough(base.liveComparison) && !improves(base.liveComparison))
+    summary.useAdjusted = false
   const perTrain = {}
-  const threshold = 0.65
   let high = 0,
     active = 0
   for (const trip of trips) {
@@ -108,16 +194,20 @@ export function fleetDecision(base, filter, trips, now, core) {
     const age = state ? (now - state.at) / 60000 : Infinity
     const recent = age >= 0 && age < 90
     const delay = recent ? state.center : 0
-    if (trip.calls[0][1] > sec || trip.calls.at(-1)[2] + delay <= sec) continue
+    if (!activeAt(trip, now, delay)) continue
     active++
     if (!recent || !summary?.validated) continue
-    const { specific, n } = projectedRisk(filter.drift, state.minute, age, core)
+    const { specific, adjusted, n } = projectedRisk(filter.drift, state.minute, age, core)
     if (n < 30) continue
+    const probability = summary.useAdjusted ? adjusted : specific
     perTrain[trip.id] = {
-      risk: specific,
+      comparable: state.at === filter.at && age >= 5,
+      specific,
+      adjusted,
+      risk: probability,
       age: Math.round(age),
       n,
-      high: state.at === filter.at && specific >= threshold,
+      high: state.at === filter.at && age >= 5 && probability >= threshold,
     }
     // A stale train that did not appear in the last batch cannot request
     // another sync on its own.

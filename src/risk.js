@@ -1,4 +1,5 @@
 import { gap } from './quantized.js'
+import { liveComparison } from './tra-drift.js'
 // Learn how often the prior projection misses the next report by >15s. Minute reports are a drift proxy only.
 // An age bucket and the preceding disruption regime partition the validation set.
 export function predicted(delay, minutes) {
@@ -64,6 +65,7 @@ export function assess(state, now, model, core, validation) {
     threshold: 0.55,
     initial: n < 30,
     last: state.last,
+    liveComparison: state.liveComparison,
   }
 }
 export function allowed(risk, budget, clock) {
@@ -103,6 +105,7 @@ export function record(state, snap, decision, comparison, outcomes = []) {
     delays,
     bins,
     rapid: n ? miss / n : 0,
+    liveComparison: liveComparison(state.liveComparison,decision.fleet,outcomes),
     last: {
       at: snap.at,
       risk: decision.risk,

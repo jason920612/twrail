@@ -2,7 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { allowed, record } from './risk.js'
-import { seedBands, dailyBands, learnDrift, driftSummary, fleetDecision } from './tra-drift.js'
+import {
+  projectedRisk,
+  seedBands,
+  dailyBands,
+  learnDrift,
+  driftSummary,
+  fleetDecision,
+} from './tra-drift.js'
 const core = new WebAssembly.Instance(new WebAssembly.Module(readFileSync('public/rail.wasm'))).exports
 const now = Date.parse('2026-12-27T16:00:00+08:00')
 const rows = Array.from({ length: 40 }, (_, i) => ({
@@ -99,4 +106,53 @@ test('cross-day priors retain only aggregated bands and do not compound yesterda
   const next = {}
   seedBands(next, [previous, dailyBands(today.drift)])
   assert.equal(next.driftPrior.all.n, 160)
+})
+
+test('Short exposure does not dominate the mixed estimate at a distant horizon', () => {
+  const f = {}
+  learnDrift(
+    f,
+    Array.from({ length: 18 }, (_, i) => ({ minute: 6, age: 1, miss: Number(i < 2) })),
+    core,
+  )
+  const forecast = (age) => projectedRisk(f.drift, 6, age, core)
+  assert.equal(forecast(0).adjusted, 0)
+  assert.ok(forecast(20).adjusted < forecast(20).specific)
+  for (let i = 1; i <= 90; i++) assert.ok(forecast(i).adjusted >= forecast(i - 1).adjusted)
+  const archive = dailyBands(f.drift)
+  for (const item of Object.values(archive)) delete item.roots
+  const restored = {}
+  seedBands(restored, [archive])
+  assert.equal(restored.driftPrior.late.roots, 18)
+})
+test('Risk comparison uses eligible pre-download ages only and has a separate live veto', () => {
+  const { filter, decide } = fixture()
+  const batch = rows.map((x, i) => ({ ...x, eligible: i !== 0, decisionAge: i === 1 ? 4 : 20 }))
+  learnDrift(filter, batch, core)
+  assert.equal(filter.drift.check.n, 38)
+  assert.equal(filter.drift.check.batches, 1)
+  const good = {
+    n: 120,
+    batches: 3,
+    miss: 65,
+    original: { loss: 30, flags: 55, detected: 42 },
+    adjusted: { loss: 28, flags: 56, detected: 44 },
+  }
+  filter.drift.check = good
+  assert.equal(decide().fleet.useAdjusted, true)
+  assert.equal(decide().fleet.perTrain.T0.risk, decide().fleet.perTrain.T0.adjusted)
+  for (const worse of [{ loss: 31 }, { detected: 41 }, { flags: 58 }]) {
+    const bad = { ...good, adjusted: { ...good.adjusted, ...worse } }
+    assert.equal(decide({ liveComparison: bad }).fleet.useAdjusted, false)
+    assert.equal(decide({ liveComparison: { ...bad, batches: 2 } }).fleet.useAdjusted, true)
+  }
+  const snapshot = { at: now, rows: [{ id: 'T0', delay: 3 }] }
+  const votes = decide()
+  const updated = record({}, snapshot, votes, { at: now, n: 1, miss: 1 }, [
+    { id: 'T0', miss: 1 },
+    { id: 'missing', miss: 1 },
+  ])
+  assert.equal(updated.liveComparison.n, 1)
+  assert.equal(updated.liveComparison.selected.loss, (votes.fleet.perTrain.T0.risk - 1) ** 2)
+  assert.equal(record(updated, snapshot, votes).liveComparison.n, 1)
 })

@@ -248,7 +248,7 @@ async function japan() {
 }
 const latest = { tw: read('local/tdx-cache.json', null), jp: read('local/jr-latest.json', null) },
   busy = {}
-async function update(region) {
+async function update(region, decisionAt) {
   if (busy[region]) return busy[region]
   busy[region] = (async () => {
     try {
@@ -260,6 +260,7 @@ async function update(region) {
       }
       observe(model, snap.rows, snap.at, rail)
       snap.received = Date.now()
+      if (region === 'tw' && decisionAt) snap.decisionAt = decisionAt
       if (region === 'jp') {
         const trips = buildTrips({ model, snap }, true, network, route, rail)
         updateWindows(jrWindows, snap, trips, route, rail, snap.received)
@@ -584,7 +585,7 @@ export function setup(server) {
         }
         return
       }
-      await update('tw')
+      await update('tw', clock)
       if (latest.tw?.at > (state.at || 0)) {
         const result = secondsState(day, scheduleNow, Date.now())
         const updated = record(state, latest.tw, risk, result.latest ?? {}, result.outcomes)

@@ -6,7 +6,7 @@ import {
   scaledTraffic,
   learnTrafficScale,
 } from './tra-traffic.js'
-import { learnDrift } from './tra-drift.js'
+import { activeAt, learnDrift } from './tra-drift.js'
 import { recordMethods, serviceBand } from './tra-method.js'
 import { delayBand, horizonBand, intervalLimits, intervalTrial, learnIntervals } from './tra-intervals.js'
 // Bayes update over seconds. Bin semantics must be explicit: timestamp
@@ -286,10 +286,13 @@ export function updateFilter(filter, trips, snap, core, route) {
         intervals.push(
           intervalTrial(prior, frozen, row.delay, (snap.at - old.at) / 1000, horizon, old, core),
         )
+        const decisionAt = snap.decisionAt ?? snap.at
         outcomes.push({
           id: row.id,
           minute: old.minute,
           age: (snap.at - old.at) / 60000,
+          decisionAge: (decisionAt - old.at) / 60000,
+          eligible: old.at === filter.at && activeAt(t, decisionAt, old.center),
           miss: Number(selected > 15),
         })
         losses.selected += selected

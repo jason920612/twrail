@@ -2022,6 +2022,26 @@ function riskCard() {
   if (!r || jp || w) return ''
   const time = r.last?.at || data.calibrated
   const fleet = r.fleet
+  const compare = (title, x) =>
+    x?.n
+      ? '<small>' +
+        title +
+        ' · ' +
+        x.n +
+        ' 筆 · 原模型 → 混合模型</small>' +
+        group(
+          '機率均方誤差',
+          (x.original.loss / x.n).toFixed(4) + ' → ' + (x.adjusted.loss / x.n).toFixed(4),
+        ) +
+        group(
+          '辨識偏移 / 共 ' + x.miss + ' 筆',
+          x.original.detected + ' → ' + x.adjusted.detected + ' 筆',
+        ) +
+        group(
+          '誤報',
+          x.original.flags - x.original.detected + ' → ' + (x.adjusted.flags - x.adjusted.detected) + ' 筆',
+        )
+      : ''
   const status =
     r.used >= 48
       ? '已達今日上限'
@@ -2044,6 +2064,9 @@ function riskCard() {
         ? group('高風險班次 / 運行中', fleet.high + ' / ' + r.active + ' 班') +
           group('提前同步條件', Math.round(fleet.threshold * 100) + '% 以上達 ' + fleet.required + ' 班') +
           group('逐班比較樣本', fleet.n + ' 筆 · ' + fleet.batches + ' 批') +
+          group('逐班風險模型', fleet.useAdjusted ? '混合時間尺度' : '原模型') +
+          compare('今日逐批回放', fleet.check) +
+          compare('請求前鎖定', r.liveComparison) +
           (!fleet.spare
             ? '<p>保留後續時段額度，暫停提前同步。</p>'
             : !fleet.benefit
