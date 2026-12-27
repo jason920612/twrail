@@ -1,4 +1,6 @@
 import { refreshToei, tokyoData } from './toei.mjs'
+import { newWindows, updateWindows, windowStats } from '../src/jr-window.js'
+import { replayJR } from './jr-benchmark.mjs'
 import { receiptStudy, forwardBatch, forwardStats } from '../src/receipt-study.js'
 import { downloadTimes } from './metro-times.mjs'
 import { study, distinctUpdates } from '../src/minute-study.js'
@@ -31,6 +33,7 @@ const save = (p, v) => {
   fs.renameSync(p + '.tmp', p)
 }
 const model = read('local/model.json', fresh())
+const jrWindows = read('local/jr-windows.json', newWindows())
 const date = (ms, h = 8) => new Date(ms + h * 36e5).toISOString().slice(0, 10).replaceAll('-', '')
 const ods = 'https://ods.railway.gov.tw'
 async function get(url, opts) {
@@ -236,7 +239,7 @@ async function japan() {
   if (!valid.length) throw Error('JR 資料暫時無法讀取')
   return combineReports(valid, latest.jp)
 }
-const latest = { tw: read('local/tdx-cache.json', null) },
+const latest = { tw: read('local/tdx-cache.json', null), jp: read('local/jr-latest.json', null) },
   busy = {}
 async function update(region) {
   if (busy[region]) return busy[region]
@@ -249,6 +252,14 @@ async function update(region) {
         return
       }
       observe(model, snap.rows, snap.at, rail)
+      snap.received = Date.now()
+      if (region === 'jp') {
+        const trips = buildTrips({ model, snap }, true, network, route, rail)
+        updateWindows(jrWindows, snap, trips, route, rail, snap.received)
+        snap.jrStats = windowStats(jrWindows)
+        save('local/jr-windows.json', jrWindows)
+        save('local/jr-latest.json', snap)
+      }
       save('local/model.json', model)
       fs.appendFileSync(
         'local/' + region + date(snap.at, region === 'jp' ? 9 : 8) + '.jsonl',
@@ -263,6 +274,14 @@ async function update(region) {
   busy[region] = null
 }
 const route = geometry(network)
+// Initialize only the training groups. Live forecasts and their evaluation
+// stay separate from historical experiments, including on version upgrades.
+if (jrWindows.seeded == null) {
+  const archive = replayJR(network, route, rail, Date.now(), 2)
+  jrWindows.groups = { ...jrWindows.groups, ...archive.groups }
+  jrWindows.seeded = Object.values(archive.groups).reduce((n, g) => n + g.n, 0)
+  save('local/jr-windows.json', jrWindows)
+}
 const timingCache = 'local/metro-times.json'
 async function refreshTiming() {
   const saved = read(timingCache, null)
@@ -552,7 +571,23 @@ export function setup(server) {
         return res.end(JSON.stringify(await tokyoData(when, rail, params.get('live') === '0')))
       const day = date(when, h)
       let snap
-      if (when < Date.now() - 90000) {
+      const replayJR = jp && (params.get('live') === '0' || Math.abs(when - Date.now()) > 90000)
+      const forecastModel = replayJR ? fresh() : model
+      if (replayJR) {
+        const file = 'local/jp' + day + '.jsonl'
+        if (fs.existsSync(file) && when <= Date.now()) {
+          let last = 0
+          for (const line of fs.readFileSync(file, 'utf8').trim().split('\n')) {
+            if (!line) continue
+            const item = JSON.parse(line)
+            if (item.at <= last || item.at > when || (item.received ?? item.at) > when) continue
+            observe(forecastModel, item.rows, item.at, rail)
+            last = item.at
+            if (when - item.at <= 300000) snap = item
+          }
+        }
+        if (!snap) snap = { issue: '此時間沒有關西回報' }
+      } else if (when < Date.now() - 90000) {
         const p = 'local/' + r + day + '.jsonl'
         if (fs.existsSync(p))
           snap = fs
@@ -561,7 +596,9 @@ export function setup(server) {
             .split('\n')
             .reverse()
             .map((x) => JSON.parse(x))
-            .find((s) => s.at <= when && when - s.at < (jp ? 300000 : 5400000))
+            .find(
+              (s) => s.at <= when && (s.received ?? s.at) <= when && when - s.at < (jp ? 300000 : 5400000),
+            )
       } else {
         await busy[r]
         snap = latest[r]
@@ -572,11 +609,12 @@ export function setup(server) {
       const result = {
         day,
         risk: jp ? null : risk,
-        precision: summary(audits[r], Date.now()),
-        bias: audits[r].bias,
-        calibrated: when < Date.now() - 90000 ? snap?.at : latest[r]?.at,
+        precision: replayJR ? undefined : summary(audits[r], Date.now()),
+        jrWindows: jp ? (replayJR ? snap.jrStats : windowStats(jrWindows)) : undefined,
+        bias: replayJR ? undefined : audits[r].bias,
+        calibrated: replayJR || when < Date.now() - 90000 ? snap?.at : latest[r]?.at,
         snap,
-        model: { ...model, last: undefined },
+        model: { ...forecastModel, last: undefined },
         trains: [],
       }
       if (!jp) {

@@ -914,3 +914,51 @@ details summary {
     width: calc(100% - 24px);
   }
 }
+
+.jr-breakdown {
+  --inside: #4bd9bc;
+  --ambiguous: #8198b3;
+  --outside: #ff996e;
+  margin: 14px 0;
+  font-size: 12px;
+}
+.jr-breakdown > div:first-of-type {
+  display: flex;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  margin: 9px 0;
+}
+.jr-breakdown span i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 7px;
+}
+.jr-breakdown div:first-of-type i:nth-child(1),
+.jr-breakdown div:nth-of-type(2) i {
+  background: var(--inside);
+}
+.jr-breakdown div:first-of-type i:nth-child(2),
+.jr-breakdown div:nth-of-type(3) i {
+  background: var(--ambiguous);
+}
+.jr-breakdown div:first-of-type i:nth-child(3),
+.jr-breakdown div:nth-of-type(4) i {
+  background: var(--outside);
+}
+@media (max-width: 850px) and (min-height: 680px) {
+  body.analytics:not(.collapsed):not(:has(#detail:not(:empty))) {
+    --analysis-size: min(62vh, 560px);
+  }
+  .analytics main {
+    height: var(--analysis-size, 35vh);
+  }
+  .analytics:not(.collapsed) #time {
+    bottom: calc(var(--analysis-size, 35vh) + 70px);
+  }
+  .analytics:not(.collapsed) .maplibregl-ctrl-bottom-right {
+    bottom: calc(var(--analysis-size, 35vh) + 72px);
+  }
+}

@@ -1,9 +1,11 @@
 import { compareToei } from './toei-benchmark.mjs'
+import { compareJR } from './jr-benchmark.mjs'
 import { receiptStudy } from '../src/receipt-study.js'
 import { study, distinctUpdates } from '../src/minute-study.js'
 import fs from 'node:fs'
 import { geometry } from '../src/engine.js'
-const route = geometry(JSON.parse(fs.readFileSync('public/network.json')))
+const net = JSON.parse(fs.readFileSync('public/network.json'))
+const route = geometry(net)
 import {
   blankFilter,
   distinctReports,
@@ -141,6 +143,7 @@ console.log(
   JSON.stringify(
     {
       tokyo: compareToei(route, core, report),
+      jrWindows: compareJR(net, route, core),
       terminalComparison: { fixedDwell: compareTerminals(oldRoute), pooled: compareTerminals(route) },
       receipt: Object.fromEntries(
         Object.entries(receiptStudy(distinctUpdates(blind), route, core)).map(([k, v]) => [k, report(v)]),

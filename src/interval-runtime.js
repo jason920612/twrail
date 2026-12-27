@@ -3,7 +3,7 @@
 import { condition } from './quantized.js'
 
 // Normal CDF approximation (Abramowitz & Stegun 26.2.17).
-function cdf(z) {
+export function cdf(z) {
   const x = Math.abs(z),
     t = 1 / (1 + 0.2316419 * x)
   const tail =

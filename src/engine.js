@@ -173,9 +173,22 @@ function rawTrips(data, jp, net, route, core) {
       if (i) clock += duration(list[i - 1], s) + 30
       return [s, Math.round(clock), Math.round(clock) + 30]
     })
+    const w = t.window
+    let windowShift = 0
+    if (!t.station && w?.applied && w.from === start && w.to === path[1] && Number.isFinite(t.at)) {
+      const midnight = t.at - ((t.at + 32400000) % 86400000)
+      const metres = clamp(Math.ceil(route(start, path[1]).len), 1, 100000)
+      const forecast = Math.round((w.expected - midnight) / 1000)
+      const target = Math.max(forecast, Math.ceil(now) + 2, calls[0][2] + core.runFloor(metres, 360))
+      windowShift = target - calls[1][1]
+      for (let i = 1; i < calls.length; i++) {
+        calls[i][1] += windowShift
+        calls[i][2] += windowShift
+      }
+    }
     if (calls.length === 1) calls.unshift([previous, clock - 125, clock - 120])
     const prediction = predictNext(data.model, t, start, path.slice(1, 6))
-    return { ...t, cars: t.cars || 8, calls, observed: t.station, prediction }
+    return { ...t, cars: t.cars || 8, calls, observed: t.station, prediction, windowShift }
   })
 }
 export function locate(t, now, route, core) {

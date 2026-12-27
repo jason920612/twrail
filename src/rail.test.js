@@ -545,6 +545,99 @@ test('a lower mean cannot promote worsening 15-second misses, and growth saturat
   assert.equal(growingDelay(t, state, 2, core), 780)
 })
 import { corridors, japanPath, combineReports, isJapan } from './japan.js'
+import { newWindows, updateWindows, windowStats } from './jr-window.js'
+test('JR interval scoring freezes the first forecast and only narrows the lower bound on repeats', () => {
+  const state = newWindows()
+  const at = Date.parse('2026-12-27T10:00:00+09:00')
+  const row = { id: 'R1', dir: 1, kind: '普通', dest: '大阪' }
+  const ingest = (second, station, eta = 100, dir = 1) => {
+    const time = at + second * 1000
+    const snap = { at: time, rows: [{ ...row, at: time, dir, station }] }
+    updateWindows(
+      state,
+      snap,
+      [
+        {
+          id: row.id,
+          calls: [
+            ['A', 35940, 35970],
+            ['B', 36000 + eta, 36130],
+          ],
+        },
+      ],
+      () => ({ len: 1250 }),
+      core,
+      time,
+    )
+    return snap.rows[0].window
+  }
+  const frozen = ingest(0)
+  assert.equal(ingest(30, null, 50).expected, frozen.expected)
+  ingest(60, 'B')
+  ingest(60, 'B')
+  assert.equal(windowStats(state).n, 1)
+  assert.equal(windowStats(state).error, 40)
+  assert.equal(windowStats(state).width, 30)
+  assert.equal(windowStats(state).miss, 1)
+  const h = {
+    ...state,
+    history: [
+      { error: 0, worst: 15000 },
+      { error: 0, worst: 15001 },
+      { error: 15000, worst: 30000 },
+      { error: 15001, worst: 30001 },
+    ],
+  }
+  const summary = windowStats(h)
+  assert.deepEqual([summary.inside, summary.uncertain, summary.miss], [1, 2, 1])
+  assert.equal(core.windowLoss(16000, 20000, 40000), 4000)
+  assert.equal(core.windowLoss(26000, 20000, 40000), 0)
+  ingest(120, null, 180)
+  ingest(160, 'C')
+  ingest(200, null, 260)
+  ingest(250, 'B', 260, -1)
+  ingest(300, null, 360)
+  ingest(400, 'B')
+  assert.equal(windowStats(state).n, 1)
+  assert.equal(windowStats(state).unmatched, 3)
+})
+test('JR correction only activates with prior evidence and survives serialized state', () => {
+  let state = newWindows()
+  const start = Date.parse('2026-12-27T10:00:00+09:00')
+  const t = { id: 'R', line: corridors.kyoto, dir: 1, kind: '普通', dest: '大阪', a: '0415', b: '0416' }
+  for (let i = 0; i < 18; i++) {
+    const at = start + i * 120000
+    const snap = { at, rows: [{ ...t, at }] }
+    const model = fresh()
+    const trips = buildTrips({ model, snap }, true, net, route, core)
+    const base = trips[0].calls[1][1]
+    updateWindows(state, snap, trips, route, core, at)
+    const w = snap.rows[0].window
+    const duplicate = { at, rows: [{ ...t, at }] }
+    updateWindows(state, duplicate, trips, route, core, at + 10)
+    assert.deepEqual(duplicate.rows[0].window, w)
+    if (i < 10) assert.equal(w.applied, false)
+    if (i === 17) {
+      assert.equal(w.applied, true)
+      const adjusted = buildTrips({ model, snap }, true, net, route, core)[0]
+      assert.ok(adjusted.calls[1][1] < base)
+      assert.equal(adjusted.calls[1][1] - base, w.delta)
+      assert.ok(adjusted.calls[1][1] > adjusted.calls[0][2])
+    }
+    state = JSON.parse(JSON.stringify(state))
+    updateWindows(
+      state,
+      { at: at + 20000, rows: [{ ...t, station: t.b, at: at + 20000 }] },
+      [],
+      route,
+      core,
+      at + 20000,
+    )
+  }
+  const stats = windowStats(state)
+  assert.ok(stats.error < stats.raw)
+  assert.ok(stats.miss <= stats.rawMiss)
+})
 import { buildTrips } from './engine.js'
 
 test('Japanese corridors follow connected tracks and through trains take the indicated branch', () => {

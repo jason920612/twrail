@@ -468,6 +468,7 @@ async function load() {
   }
 }
 function title() {
+  document.body.classList.toggle('analytics', tab === 4)
   $('#title').innerHTML =
     '<div class="between"><h1>' +
     ['列車雷達', '乘車規劃', '車站看板', '路線動態', '學習與分析', '沙盒控制台', '資料中心'][tab] +
@@ -603,6 +604,7 @@ function render() {
     el.innerHTML =
       tokyoCard() +
       precisionCard() +
+      jrCard() +
       intervalCard() +
       metroCard() +
       riskCard() +
@@ -842,6 +844,14 @@ function detail() {
     (t.observed ? ' · 觀測 ' + name(t.observed) : '') +
     (!w && t.quantized
       ? '<br>分鐘回報 ' + t.quantized.n + ' 筆 · 最近延誤 ' + t.quantized.minute + ' 分'
+      : '') +
+    (!w && t.window?.applied
+      ? '<br>站間校正 ' +
+        (t.windowShift > 0 ? '+' : '') +
+        t.windowShift +
+        ' 秒 · 同組 ' +
+        t.window.samples +
+        ' 筆'
       : '') +
     (t.prediction
       ? '<br>推測下一個回報站 ' +
@@ -1615,6 +1625,33 @@ function tokyoCard() {
       group('已學習站點與路線', s.groups + ' 組') +
       (s.n ? group('原始 / 校正後平均偏差', s.baseline + ' / ' + s.mae + ' 秒') : '') +
       '<p>預測提前 1 至 5 分鐘鎖定，與來源標註不確定度 30 秒以內的後續回報比較。未列入實際到站達標率。</p>',
+  )
+}
+function jrCard() {
+  const s = data.jrWindows
+  if (w || !jp || tokyo || !s) return ''
+  const counts = [s.inside ?? 0, s.uncertain ?? s.n - s.miss, s.miss]
+  return card(
+    '<h3>關西 · 進站區間驗證</h3>' +
+      group('已配對 / 待核對', s.n + ' / ' + s.pending + ' 筆') +
+      group('累計未能配對', s.unmatched + ' 筆') +
+      (s.seeded ? group('初始化用歷史配對', s.seeded + ' 筆') : '') +
+      (s.n
+        ? group('平均回報間隔', s.width + ' 秒') +
+          group('採用校正', s.applied + ' 筆') +
+          '<small>原推估 → 校正後</small>' +
+          group('平均區間外偏差', s.raw + ' → ' + s.error + ' 秒') +
+          group('超出區間逾 15 秒', s.rawMiss + ' → ' + s.miss + ' 筆') +
+          '<div class="jr-breakdown"><b>校正後 · 距預估時間 ±15 秒</b>' +
+          '<div aria-hidden="true">' +
+          counts.map((n) => '<i style="flex:' + n + '"></i>').join('') +
+          '</div>' +
+          ['整段在內', '無法判斷', '整段在外']
+            .map((label, i) => group('<span><i></i>' + label + '</span>', counts[i] + ' 筆'))
+            .join('') +
+          '</div>'
+        : '') +
+      '<p>比對同車最後一次站間回報與首次到站回報。落在兩者之間只表示時間相容，無法確認實際到站誤差。</p>',
   )
 }
 function precisionCard() {

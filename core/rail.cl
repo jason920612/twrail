@@ -231,3 +231,12 @@ intent ConnectionMargin<i64>(gap:-86400..86400, walk:0..3600, late:0..3600, earl
 fn connectionMargin implements ConnectionMargin {
     return [gap,walk,late,early] = gap-walk-late-early;
 }
+
+// Minimum absolute error compatible with two consecutive position reports.
+intent WindowLoss<i64>(estimate:0..86400000, left:0..86400000, right:0..86400000) -> 0..86400000 {
+    uses [];
+    ensures result == (estimate<left ? left-estimate : estimate>right ? estimate-right : 0);
+}
+fn windowLoss implements WindowLoss {
+    return [estimate,left,right] = estimate<left ? left-estimate : estimate>right ? estimate-right : 0;
+}
