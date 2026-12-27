@@ -3,9 +3,10 @@ import { fresh, observe } from '../src/model.js'
 import { buildTrips } from '../src/engine.js'
 import { newWindows, updateWindows, windowStats } from '../src/jr-window.js'
 
-export function replayJR(net, route, core, cutoff = Infinity, days = Infinity) {
+export function replayJR(net, route, core, cutoff = Infinity, days = Infinity, legacy = false) {
   const model = fresh(),
     state = newWindows()
+  state.legacy = legacy
   for (const file of fs
     .readdirSync('local')
     .filter((x) => /^jp\d{8}\.jsonl$/.test(x))
@@ -35,5 +36,9 @@ export function replayJR(net, route, core, cutoff = Infinity, days = Infinity) {
   return state
 }
 export function compareJR(net, route, core) {
-  return windowStats(replayJR(net, route, core))
+  const cutoff = Date.now()
+  return {
+    ...windowStats(replayJR(net, route, core, cutoff)),
+    pooled3s: windowStats(replayJR(net, route, core, cutoff, Infinity, true)),
+  }
 }

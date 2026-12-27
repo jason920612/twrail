@@ -2,7 +2,14 @@ import { cdf } from './interval-runtime.js'
 
 // A JR position report bounds a state transition, not a measured arrival.
 // Keep one immutable forecast per continuous approach, keyed by train.
-export const newWindows = () => ({ pending: {}, groups: {}, history: [], unmatched: 0, at: 0 })
+export const newWindows = () => ({
+  pending: {},
+  groups: {},
+  sections: {},
+  history: [],
+  unmatched: 0,
+  at: 0,
+})
 const shifts = Array.from({ length: 81 }, (_, i) => 3 * i - 120)
 const initial = () => ({
   n: 0,
@@ -12,12 +19,16 @@ const initial = () => ({
   trialMisses: 0,
   weights: shifts.map((s) => Math.exp(-0.5 * (s / 30) ** 2)),
 })
-function estimate(group) {
+function estimate(group, interpolate = true) {
   const sum = group.weights.reduce((a, b) => a + b, 0)
   let mass = 0
   for (const [i, s] of shifts.entries()) {
     mass += group.weights[i]
-    if (mass >= sum / 2) return s
+    if (mass >= sum / 2) {
+      if (!interpolate) return s
+      // Interpolate the median within its three-second bin.
+      return Math.min(120, Math.max(-120, Math.round(s + 1.5 - (3 * (mass - sum / 2)) / group.weights[i])))
+    }
   }
   return 0
 }
@@ -36,6 +47,14 @@ function score(state, p, end, core) {
   g.trial += trial
   g.misses += Number(raw > 15000)
   g.trialMisses += Number(trial > 15000)
+  learn(g, p, end)
+  const local = state.sections?.[p.sectionKey]
+  if (local) {
+    local.n++
+    learn(local, p, end)
+  }
+}
+function learn(g, p, end) {
   // Marginalize over the whole interval instead of training on its midpoint.
   let total = 0
   for (const [i, s] of shifts.entries()) {
@@ -102,11 +121,16 @@ export function updateWindows(state, snap, trips, route, core, issued) {
       Math.min(8, Math.floor(metres / 1000)),
     ].join('/')
     const g = (state.groups[key] ??= initial())
+    const sectionKey = JSON.stringify([row.kind, from, to, !!(row.entered && !row.initial)])
+    const local = ((state.sections ??= {})[sectionKey] ??= { n: 0, weights: initial().weights })
+    const shift = state.legacy
+      ? estimate(g, false)
+      : core.sectionShift(estimate(g), estimate(local), Math.min(1000000, local.n))
     const floor = core.runFloor(metres, 360)
     const trial = Math.max(
       Math.ceil(issued / 1000 + 2) * 1000,
       midnight + (dep + floor) * 1000,
-      raw + estimate(g) * 1000,
+      raw + shift * 1000,
     )
     const applied = g.n >= 10 && g.trial < g.raw && g.trialMisses <= g.misses
     const expected = applied ? trial : raw
@@ -119,6 +143,7 @@ export function updateWindows(state, snap, trips, route, core, issued) {
       kind: row.kind,
       dest: row.dest,
       key,
+      sectionKey,
       at,
       last: at,
       issued,

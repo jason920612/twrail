@@ -1102,3 +1102,12 @@ test('Toei revisions are separate from true arrival audits and keyed by stop seq
   row.cancelled = true
   assert.equal(updateTrip(t, snap, 0, audit, core), null)
 })
+
+test('JR section corrections pool sparse observations and round signed medians to seconds', () => {
+  for (const pooled of [-120, -31, 0, 29, 120])
+    for (const section of [-120, -30, 0, 32, 120])
+      for (const n of [0, 1, 4, 17, 1000000]) {
+        const expected = Math.round((4 * pooled + n * section) / (4 + n)) || 0
+        assert.equal(core.sectionShift(pooled, section, n), expected)
+      }
+})

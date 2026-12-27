@@ -252,3 +252,14 @@ fn sharedDelay implements SharedDelay {
     let share [increase,overlap,distance] = increase*overlap/(distance*2);
     return [share] = share>300 ? 300 : share;
 }
+
+// Shrink a directed section's correction toward four pooled observations.
+// Shift to non-negative seconds before division so ties round toward +infinity.
+intent SectionShift<i64>(pooled:-120..120, section:-120..120, samples:0..1000000) -> -120..120 {
+    uses [];
+    ensures result == (((pooled+120)*8+(section+120)*samples*2+samples+4)/(samples*2+8)>240 ? 120 : ((pooled+120)*8+(section+120)*samples*2+samples+4)/(samples*2+8)-120);
+}
+fn sectionShift implements SectionShift {
+    let shift [pooled,section,samples] = ((pooled+120)*8+(section+120)*samples*2+samples+4)/(samples*2+8);
+    return [shift] = shift>240 ? 120 : shift-120;
+}

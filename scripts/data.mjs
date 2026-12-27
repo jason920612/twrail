@@ -268,9 +268,10 @@ async function update(region) {
 const route = geometry(network)
 // Initialize only the training groups. Live forecasts and their evaluation
 // stay separate from historical experiments, including on version upgrades.
-if (jrWindows.seeded == null) {
+if (jrWindows.seeded == null || !jrWindows.sections) {
   const archive = replayJR(network, route, rail, Date.now(), 2)
   jrWindows.groups = { ...jrWindows.groups, ...archive.groups }
+  jrWindows.sections = archive.sections
   jrWindows.seeded = Object.values(archive.groups).reduce((n, g) => n + g.n, 0)
   save('local/jr-windows.json', jrWindows)
 }
