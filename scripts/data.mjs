@@ -23,6 +23,7 @@ import {
 } from '../src/precision.js'
 import { buildTrips, geometry } from '../src/engine.js'
 import { jpId, corridors, combineReports } from '../src/japan.js'
+import { claimDownload, tdxBudget } from '../src/tdx-budget.js'
 import { assess, record, predicted, allowed } from '../src/risk.js'
 import { fleetDecision, dailyBands, seedBands } from '../src/tra-drift.js'
 import { execFile } from 'node:child_process'
@@ -101,7 +102,7 @@ export async function schedule(day) {
 }
 let token,
   expire = 0
-async function tdx(day) {
+async function tdx(day, decision, risk) {
   const lock = 'local/tdx.lock',
     cache = day ? 'local/hsr-' + day + '.json' : 'local/tdx-cache.json'
   let fd
@@ -113,13 +114,17 @@ async function tdx(day) {
   }
   try {
     const budget = read('local/tdx-limit.json', { next: 0 })
-    if (Date.now() < budget.next) {
-      if (budget.backoff) throw Error('TDX 限流，暫停請求')
-      const snap = read(cache, null)
-      if (!snap) throw Error('等待下次同步')
-      return snap
-    }
-    save('local/tdx-limit.json', { next: Date.now() + 60000 })
+    const now = Date.now()
+    const today = date(now)
+    const claim = claimDownload(read('local/budget.json', {}), today, now, budget)
+    if (today !== date(decision) || !claim || (day && read('local/hsr-attempt.json', {}).day === day))
+      throw Error('等待下次同步')
+    save('local/budget.json', claim)
+    risk.used = claim.used
+    risk.quota = tdxBudget(now, claim.used)
+    risk.next = claim.next
+    if (day) save('local/hsr-attempt.json', { day })
+    save('local/tdx-limit.json', { next: now + 60000 })
     try {
       const snap = await requestTDX(day)
       save(cache, snap)
@@ -127,8 +132,15 @@ async function tdx(day) {
     } catch (e) {
       if (e.message === 'HTTP 429') {
         const backoff = Math.min(3600000, (budget.backoff || 60000) * 2)
-        save('local/tdx-limit.json', { next: Date.now() + backoff, backoff })
+        const next = Date.now() + backoff
+        risk.next = Math.max(risk.next, next)
+        save('local/tdx-limit.json', { next, backoff })
       }
+      if (day)
+        save('local/hsr-attempt.json', {
+          day,
+          issue: e.message.startsWith('HTTP ') ? e.message : '高鐵班表讀取失敗',
+        })
       throw e
     }
   } finally {
@@ -248,11 +260,11 @@ async function japan() {
 }
 const latest = { tw: read('local/tdx-cache.json', null), jp: read('local/jr-latest.json', null) },
   busy = {}
-async function update(region, decisionAt) {
+async function update(region, decisionAt, risk) {
   if (busy[region]) return busy[region]
   busy[region] = (async () => {
     try {
-      const snap = await (region === 'jp' ? japan() : tdx())
+      const snap = await (region === 'jp' ? japan() : tdx(undefined, decisionAt, risk))
       if (!snap.at || Math.abs(Date.now() - snap.at) > 300000) throw Error('來源已過期')
       if (latest[region]?.at >= snap.at) {
         delete latest[region].issue
@@ -565,27 +577,16 @@ export function setup(server) {
       const needsHSR =
         !fs.existsSync('local/hsr-' + day + '.json') && read('local/hsr-attempt.json', {}).day !== day
       const calibrate = allowed(risk, budget, clock)
-      if (!calibrate && (!needsHSR || risk.used >= 48 || clock < (budget.next || 0))) return
+      if (!calibrate && (!needsHSR || !risk.quota.available || clock < risk.next)) return
       if (!process.env.TDX_CLIENT_ID && !fs.existsSync(process.env.LOCALAPPDATA + '/TWRAIL/tdx.xml')) {
         risk.unavailable = true
         return
       }
-      if (clock < read('local/tdx-limit.json', {}).next) return
-      save('local/budget.json', { day, used: ++risk.used, next: clock + 300000 })
-      risk.next = clock + 300000
       if (needsHSR && !calibrate) {
-        save('local/hsr-attempt.json', { day })
-        try {
-          await tdx(day)
-        } catch (e) {
-          save('local/hsr-attempt.json', {
-            day,
-            issue: e.message.startsWith('HTTP ') ? e.message : '高鐵班表讀取失敗',
-          })
-        }
+        await tdx(day, clock, risk).catch(() => {})
         return
       }
-      await update('tw', clock)
+      await update('tw', clock, risk)
       if (latest.tw?.at > (state.at || 0)) {
         const result = secondsState(day, scheduleNow, Date.now())
         const updated = record(state, latest.tw, risk, result.latest ?? {}, result.outcomes)

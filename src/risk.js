@@ -1,3 +1,4 @@
+import { tdxBudget } from './tdx-budget.js'
 import { gap } from './quantized.js'
 import { liveComparison } from './tra-drift.js'
 // Learn how often the prior projection misses the next report by >15s. Minute reports are a drift proxy only.
@@ -69,7 +70,12 @@ export function assess(state, now, model, core, validation) {
   }
 }
 export function allowed(risk, budget, clock) {
-  return !!risk.active && risk.due && risk.used < 48 && clock >= (budget.next || 0)
+  return (
+    !!risk.active &&
+    risk.due &&
+    tdxBudget(clock, risk.used).available > 0 &&
+    clock >= Math.max(budget.next || 0, risk.next || 0)
+  )
 }
 export function record(state, snap, decision, comparison, outcomes = []) {
   if (!snap.rows.length || state.at >= snap.at) return state
@@ -105,7 +111,7 @@ export function record(state, snap, decision, comparison, outcomes = []) {
     delays,
     bins,
     rapid: n ? miss / n : 0,
-    liveComparison: liveComparison(state.liveComparison,decision.fleet,outcomes),
+    liveComparison: liveComparison(state.liveComparison, decision.fleet, outcomes),
     last: {
       at: snap.at,
       risk: decision.risk,

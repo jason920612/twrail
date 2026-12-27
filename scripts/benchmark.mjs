@@ -1,3 +1,4 @@
+import { compareBudget } from './tdx-benchmark.mjs'
 import { compareMetro } from './metro-benchmark.mjs'
 import { simulateMinutes } from './sandbox-benchmark.mjs'
 import { compareToei } from './toei-benchmark.mjs'
@@ -39,6 +40,7 @@ const buckets = { decay: [], carry: [], filtered: [] }
 const traCoverage = { stopsOnly: 0, withPassing: 0, accepted: 0, passing: 0 }
 const sync = {}
 const traffic = {}
+const budgetStress = []
 const driftDays = []
 const bandHistory = []
 
@@ -56,6 +58,7 @@ for (const file of fs.readdirSync('local').sort()) {
   const match = /^tw(\d{8})\.jsonl$/.exec(file)
   if (match && fs.existsSync('local/' + match[1] + '.json')) {
     const trips = load('local/' + match[1] + '.json')[0]
+    budgetStress.push(compareBudget(trips, match[1]))
     const index = new Map(trips.map((t) => [t.id, t]))
     const state = blankFilter(),
       full = blankFilter(),
@@ -112,7 +115,7 @@ for (const file of fs.readdirSync('local').sort()) {
         { used: 0, age: (snap.at - full.at) / 60000, due: false },
         full,
         trips,
-        snap.received ?? snap.at,
+        snap.decisionAt ?? snap.at,
         core,
       )
       updateFilter(full, trips, snap, core, route)
@@ -215,6 +218,7 @@ console.log(
       traMethods,
       traScales,
       driftDays,
+      budgetStress,
       traffic: traffic.n
         ? {
             ...traffic,

@@ -2051,17 +2051,25 @@ function riskCard() {
       ? '已達今日上限'
       : !r.active
         ? '無行駛中班次'
-        : r.unavailable
-          ? '暫時無法校正'
-          : r.next > Date.now()
-            ? '冷卻至 ' + hh(localTime(r.next, false))
-            : r.due
-              ? '等待同步'
-              : '本機推算中'
+        : r.quota?.release > Date.now()
+          ? '保留額度至 ' + hh(localTime(r.quota.release, false))
+          : r.unavailable
+            ? '暫時無法校正'
+            : r.next > Date.now()
+              ? '冷卻至 ' + hh(localTime(r.next, false))
+              : r.due
+                ? '等待同步'
+                : '本機推算中'
   return card(
     '<h3>自動校正 · TDX</h3>' +
       stats(stat('偏移風險', Math.round(r.risk * 100) + '%'), stat('自動請求', r.used + ' / 48')) +
       group('後端狀態', status) +
+      (r.quota
+        ? group(
+            '目前可用 / 後續時段保留',
+            r.quota.available + ' / ' + Math.min(r.quota.remaining, r.quota.reserved) + ' 次',
+          )
+        : '') +
       group('最近觀測', time ? hh(localTime(time, false)) : '無紀錄') +
       group('全網校正門檻', Math.round(100 * r.threshold) + '%') +
       (fleet?.validated

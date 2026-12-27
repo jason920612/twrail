@@ -1,3 +1,4 @@
+import { tdxBudget } from './tdx-budget.js'
 // Compare age alone with age plus the last delay band. A hit here means
 // exceeding both plausible minute conventions by more than 15 seconds.
 const band = (minutes) => (minutes >= 5 ? 'late' : minutes > 0 ? 'minor' : 'onTime')
@@ -182,7 +183,6 @@ export function activeAt(trip, now, delay) {
 // One TrainLiveBoard download covers the whole fleet. Require a sizeable
 // affected cohort and reserve half-hourly capacity for the rest of the day.
 export function fleetDecision(base, filter, trips, now, core) {
-  const sec = (now / 1000 + 28800) % 86400
   const summary = driftSummary(filter.drift)
   if (summary?.useAdjusted && enough(base.liveComparison) && !improves(base.liveComparison))
     summary.useAdjusted = false
@@ -214,13 +214,15 @@ export function fleetDecision(base, filter, trips, now, core) {
     if (perTrain[trip.id].high) high++
   }
   const required = Math.max(5, Math.ceil(active * 0.2))
-  const reserve = Math.ceil((86400 - sec) / 1800)
-  const spare = base.used + reserve < 48
+  const quota = tdxBudget(now, base.used)
+  const reserve = quota.reserved + 1
+  const spare = quota.available > 1
   const sync = filter.losses?.sync
   const benefit = !!(sync?.n >= 30 && sync.updated < sync.baseline && sync.updatedMiss <= sync.baselineMiss)
   const early = !base.due && base.age >= 5 && spare && benefit && high >= required
   return {
     ...base,
+    quota,
     active,
     due: base.due || early,
     reason: base.due ? 'network' : early ? 'cohort' : null,
