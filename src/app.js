@@ -1,3 +1,5 @@
+import { savedNames, saveWorld, readWorld } from './saves.js'
+import { market, account } from './operator.js'
 import { useGrowth } from './quantized.js'
 import { cockpit, clearCab, setLever } from './cab.js'
 import { isJapan, corridors } from './japan.js'
@@ -25,7 +27,7 @@ import {
 } from 'lucide'
 import { createMap, color } from './map.js'
 import { geometry, locate, buildTrips, plans, hh, localTime, clamp, distance } from './engine.js'
-import { world, positions, step, addTrip, addTrack, presets, rules } from './sandbox.js'
+import { world, positions, step, timetable, addTrack, presets, rules } from './sandbox.js'
 const $ = (s) => document.querySelector(s)
 const ico = (i, size = 18) => createElement(i, { width: size, height: size }).outerHTML
 const esc = (x) =>
@@ -613,6 +615,7 @@ function detail() {
     ' · ' +
     t.cars +
     ' 節示意編組' +
+    (w && t.operator ? ' · ' + esc(t.operator) + ' 鐵路' : '') +
     (jp && t.dest
       ? '<br>' + esc(t.line) + ' · 往 ' + esc(t.dest) + ' · 模擬至 ' + name(t.calls.at(-1)[0])
       : '') +
@@ -668,8 +671,8 @@ function telemetry() {
         '%</small>'
       : '')
 }
+let saves = []
 function controls() {
-  const saves = Object.keys(localStorage).filter((k) => k.startsWith('rail:'))
   const menu =
     row(btn('new', '建立世界', 'primary'), btn('live', '回真實世界')) +
     (saves.length
@@ -692,6 +695,7 @@ function controls() {
     menu +
     group(esc(w.name), esc(w.preset)) +
     '<div id="money"></div>' +
+    btn('business', '候車需求與公司比較', 'full') +
     row(btn('save', '儲存世界'), btn('add', '加開列車')) +
     field(
       '調度優先目標',
@@ -732,6 +736,92 @@ function controls() {
     '<div id="log"></div>'
   )
 }
+function businessPanel() {
+  const m = market(w),
+    co = m.company
+  const num = (x) => Math.floor(x).toLocaleString()
+  const ledger = (label, o) =>
+    card(
+      '<h3>' +
+        label +
+        '</h3>' +
+        stats(stat('上車人次', num(o.count)), stat('累計損益', num(o.income - o.cost))) +
+        group('票價 / 資金', num(o.fare) + ' / ' + num(o.balance)) +
+        group('收入 / 支出', num(o.income) + ' / ' + num(o.cost)),
+    )
+  const queues = Object.entries(m.queues)
+    .filter(([, q]) => q > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+  return (
+    '<h2>營運概況</h2><small>沙盒時間 ' +
+    hh(w.now) +
+    ' · 模擬幣</small>' +
+    ledger('自營鐵路', w) +
+    (w.flags.rival || co.departures
+      ? ledger('AI 鐵路', co) +
+        group(
+          w.flags.rival ? esc(co.status) : '已停止加開',
+          co.departures + ' 班 / ' + Object.keys(m.routes).length + ' 條服務',
+        ) +
+        group(
+          '近期載客率 / 發車間隔',
+          (co.load == null ? '待到站' : co.load + '%') + ' / ' + Math.round(co.frequency / 60) + ' 分',
+        ) +
+        (w.flags.rival ? group('下次排班評估', hh(w.nextAI)) : '')
+      : '') +
+    group('候車最多的方向', '選擇路段加開班次') +
+    (w.flags.demand && queues.length
+      ? queues
+          .map(([k, q]) => {
+            const [a, b] = k.split('-')
+            return btn(
+              'serve',
+              '<span class="between">' +
+                name(a) +
+                ' → ' +
+                name(b) +
+                '<b class="accent">' +
+                num(q) +
+                ' 人</b></span>',
+              'trip',
+              k,
+            )
+          })
+          .join('')
+      : '<p>目前沒有候車乘客</p>') +
+    (co.history.length
+      ? group('AI 近期加班車') +
+        co.history
+          .slice(0, 4)
+          .map((r) => {
+            const st = m.routes[r.key]
+            return card(
+              '<div class="between"><b>' +
+                esc(r.id) +
+                ' · ' +
+                esc(r.line) +
+                '</b><small>' +
+                hh(r.at) +
+                '</small></div><p>' +
+                name(r.from) +
+                ' → ' +
+                name(r.to) +
+                ' · ' +
+                r.cars +
+                ' 節</p><small>預估 ' +
+                r.expected +
+                ' 人次 · ' +
+                (st ? '同路段累計損益 ' + num(st.income - st.cost) : '等待結算') +
+                '</small>' +
+                (w.cars[r.id] && !w.cars[r.id].done ? btn('watchAI', '查看列車', 'full', r.id) : ''),
+            )
+          })
+          .join('')
+      : '') +
+    '<p>候車量依時段及車站連線數模擬。乘客先搭上可用列車，每段乘車計一次票價，到站結算營運成本。</p>'
+  )
+}
 function modal(html) {
   $('#modal').innerHTML = html
   $('dialog').showModal()
@@ -744,7 +834,7 @@ function create() {
         '<input id="worldName" maxlength="32" value="' +
           (jp ? '京都線' : '環島鐵路') +
           ' ' +
-          (Object.keys(localStorage).length + 1) +
+          (saves.length + 1) +
           '">',
       ) +
       field('起始資料', select('origin', ['複製目前世界', '空白路網', '自訂世界'])) +
@@ -825,11 +915,24 @@ function refresh(fraction = 0) {
     net,
   )
   if ($('#money')) {
+    if ($('dialog').open && $('#business')) {
+      const el = $('#business')
+      if (el.dataset.second !== String(w.now) && !el.matches(':has(button:active)')) {
+        el.dataset.second = w.now
+        el.innerHTML = businessPanel()
+      }
+    }
     $('#money').innerHTML = card(
       '<small>營運資金</small><div class="big accent">' +
         Math.floor(w.balance).toLocaleString() +
         '</div>' +
-        stats(stat('乘客', w.count), stat('損益', w.income - w.cost)),
+        stats(
+          stat('上車人次', w.count.toLocaleString()),
+          stat('損益', (w.income - w.cost).toLocaleString()),
+        ) +
+        (w.flags.rival
+          ? group('AI 鐵路 · ' + market(w).company.departures + ' 班', market(w).company.status)
+          : ''),
     )
     $('#log').innerHTML = w.log.map((s) => '<p>' + esc(s) + '</p>').join('')
   }
@@ -864,7 +967,7 @@ async function back(resetRegion = false) {
   await load()
   render()
 }
-document.addEventListener('click', (e) => {
+document.addEventListener('click', async (e) => {
   const button = e.target.closest('[data-act]')
   if (!button || (!ready && !['retry', 'reset', 'live'].includes(button.dataset.act))) return
   const { act, id } = button.dataset,
@@ -967,19 +1070,34 @@ document.addEventListener('click', (e) => {
   }
   if (act === 'save' && w) {
     try {
-      localStorage.setItem('rail:' + w.name, JSON.stringify(w))
+      const key = await saveWorld(w)
+      saves = [key, ...saves.filter((s) => s !== key)]
       toast('已存入此瀏覽器')
       if (tab === 5) render()
     } catch {
-      toast('本機儲存空間不足')
+      toast('存檔失敗，請確認瀏覽器允許儲存且空間足夠')
     }
   }
-  if (act === 'read') enter(JSON.parse(localStorage.getItem($('#saveList').value)))
+  if (act === 'read') {
+    try {
+      const loaded = await readWorld($('#saveList').value)
+      if (!loaded) return toast('找不到這個存檔')
+      enter(loaded)
+    } catch {
+      return toast('無法讀取存檔')
+    }
+  }
   if (!w) return
-  if (act === 'add')
+  if (act === 'business') modal('<div id="business">' + businessPanel() + '</div>')
+  if (act === 'watchAI') {
+    $('dialog').close()
+    pick(id)
+  }
+  if (act === 'add' || act === 'serve') {
+    const [start, end] = act === 'serve' ? id.split('-') : [station, to]
     modal(
       '<h2>加開列車</h2>' +
-        field('起點', choose('a', station)) +
+        field('起點', choose('a', start)) +
         field(
           '中途停靠（選填）',
           select(
@@ -993,22 +1111,39 @@ document.addEventListener('click', (e) => {
             '',
           ),
         ) +
-        field('終點', choose('b', to)) +
-        field('幾分鐘後發車', '<input id="minutes" type="number" min="0" max="1440" value="0">') +
+        field('終點', choose('b', end)) +
+        field(
+          '幾分鐘後進站（停留 25 秒後開車）',
+          '<input id="minutes" type="number" min="0" max="1440" value="0">',
+        ) +
+        field('班次數（最多 48 班）', '<input id="repeatRuns" type="number" min="1" max="48" value="1">') +
+        field('發車間隔（分鐘）', '<input id="frequency" type="number" min="1" max="180" value="10">') +
+        field('每班車廂數', '<input id="carCount" type="number" min="1" max="12" value="6">') +
+        '<small id="runError" class="warn"></small>' +
         btn('addRun', '確認加開', 'primary full'),
     )
+  }
   if (act === 'addRun') {
-    const t = addTrip(
+    const runs = timetable(
       w,
       [$('#a').value, $('#via').value, $('#b').value].filter(Boolean),
       w.now + clamp(+$('#minutes').value, 0, 1440) * 60,
       route,
+      +$('#repeatRuns').value,
+      +$('#frequency').value,
+      +$('#carCount').value,
     )
+    const t = runs[0]
+    if (!t) {
+      $('#runError').textContent = '請選擇不同且有軌道連接的車站'
+      return
+    }
     if (t) {
       $('dialog').close()
       refresh()
       if (t.calls[0][1] === now) pick(t.id)
-      else toast('已排入時刻表')
+      if (runs.length > 1 || t.calls[0][1] !== now)
+        toast('已排入 ' + runs.length + ' 班 · 末班 ' + hh(runs.at(-1).calls[0][2]))
     }
   }
   if (act === 'build')
@@ -1033,8 +1168,9 @@ document.addEventListener('click', (e) => {
     if (act === 'repair') {
       const cost = Math.round(c.wear * 100)
       c.wear = 0
-      w.cost += cost
-      w.balance -= cost
+      const owner = account(w, list.find((v) => v.t.id === selected).t)
+      owner.cost += cost
+      owner.balance -= cost
       toast('維修完成 · ' + cost)
     }
     if (act === 'emergency') {
@@ -1060,6 +1196,7 @@ document.addEventListener('click', (e) => {
       detail()
     }
     if (act === 'remove') {
+      if (c.boarded) return toast('請等列車進站結算後再移除')
       w.trips = trips = trips.filter((t) => t.id !== selected)
       clear()
       refresh()
@@ -1112,7 +1249,11 @@ document.addEventListener('change', (e) => {
     radarList()
   }
   if (w) {
-    if (dataset.rule) w.flags[dataset.rule] = e.target.checked
+    if (dataset.rule) {
+      w.flags[dataset.rule] = e.target.checked
+      if (dataset.rule === 'demand') market(w).minute = null
+      if (dataset.rule === 'rival' && e.target.checked) w.nextAI = w.now + 10
+    }
     if (id === 'goal') w.goal = +v
     if (id === 'platform') w.platform[selected] = +v
     if (id === 'fare') w.fare = clamp(Math.round(+v), 0, 5000)
@@ -1121,12 +1262,13 @@ document.addEventListener('change', (e) => {
 async function init() {
   render()
   timeline()
-  ;[original, core] = await Promise.all([
+  ;[original, core, saves] = await Promise.all([
     fetch('/network.json').then((x) => x.json()),
     fetch('/rail.wasm')
       .then((x) => x.arrayBuffer())
       .then((x) => WebAssembly.instantiate(x))
       .then((x) => x.instance.exports),
+    savedNames().catch(() => []),
   ])
   setNet(original)
   await load()

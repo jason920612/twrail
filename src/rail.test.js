@@ -456,3 +456,70 @@ test('duplicate source batches do not remove distinct same-minute reports', () =
     b = { ...a, at: 102 }
   assert.deepEqual(distinctUpdates([a, { ...a }, b, a]), [a, b])
 })
+import { market, boardPassengers, refreshDemand, dispatchCompany } from './operator.js'
+import { timetable } from './sandbox.js'
+test('competing services use one directed queue and only collect fares on actual departures', () => {
+  const w = world('market', net, [], 8 * 3600, false, '鐵路經營')
+  refreshDemand(w, core)
+  const path = route('1000', '1010')
+  const m = market(w),
+    initial = m.queues['1000-1010'],
+    opposite = m.queues['1010-1000']
+  const a = addTrip(w, ['1000', '1010'], w.now, route)
+  const b = addTrip(w, ['1000', '1010'], w.now, route, 'AI')
+  const first = { i: 0 },
+    second = { i: 0 }
+  boardPassengers(w, a, first, path, core)
+  boardPassengers(w, b, second, path, core)
+  assert.ok(first.people > second.people && second.people > 0)
+  assert.equal(initial, m.queues['1000-1010'] + first.people + second.people)
+  assert.equal(opposite, m.queues['1010-1000'])
+  assert.equal(w.income, first.people * w.fare)
+  assert.equal(m.company.income, second.people * m.company.fare)
+  assert.ok(core.demand(initial, 5000, 0, 0) < second.people)
+})
+test('operator respects country, station restrictions and observed occupancy in both worlds', () => {
+  for (const jp of [false, true]) {
+    const w = world('AI', net, [], 8 * 3600, jp, '鐵路經營')
+    w.flags.events = false
+    refreshDemand(w, core)
+    const co = market(w).company
+    w.closed = Object.keys(w.net.stops)
+    dispatchCompany(w, route, core, addTrip)
+    assert.equal(co.departures, 0)
+    w.closed = []
+    w.nextAI = w.now + 1
+    for (let i = 0; i < 1200; i++) step(w, route, core)
+    assert.ok(co.departures >= 2)
+    assert.ok(co.income > 0 && co.cost > 0 && co.load > 0)
+    assert.ok(w.trips.every((t) => t.calls.every(([s]) => isJapan(s) === jp)))
+    assert.ok(Object.values(w.market.routes).some((r) => r.n > 0))
+    assert.equal(co.balance, 10000000 + co.income - co.cost)
+    assert.equal(w.balance, 10000000)
+    assert.equal(co.frequency, core.frequency(co.load, 0))
+    w.flags.rival = false
+    const n = co.departures
+    w.nextAI = w.now
+    step(w, route, core)
+    assert.equal(co.departures, n)
+  }
+})
+test('repeated departures cross midnight and reject disconnected track', () => {
+  const w = world('late', net, [], 86300, false, '自由創造')
+  assert.equal(timetable(w, ['1000', '0402'], w.now, route, 3, 10, 4).length, 0)
+  const runs = timetable(w, ['1000', '1010'], w.now, route, 3, 10, 4)
+  assert.deepEqual(
+    runs.map((t) => t.calls[0][2]),
+    [86325, 86925, 87525],
+  )
+  assert.ok(runs.every((t) => t.cars === 4))
+  assert.equal(new Set(runs.map((t) => t.id)).size, 3)
+  w.red = ['1000']
+  for (let i = 0; i < 30; i++) step(w, route, core)
+  assert.equal(w.count, 0)
+  w.red = []
+  for (let i = 0; i < 1800; i++) step(w, route, core)
+  assert.ok(w.count > 0 && w.income === w.count * w.fare)
+  assert.ok(runs.every((t) => w.cars[t.id].done))
+  assert.equal(w.balance, 10000000 + w.income - w.cost)
+})

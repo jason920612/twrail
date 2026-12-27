@@ -854,3 +854,21 @@ details summary {
     padding-bottom: 72px;
   }
 }
+#business > .card {
+  margin: 10px 0;
+}
+#business .stats b,
+#money .stats b {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+#business .group {
+  gap: 8px;
+}
+#business .trip b {
+  font-size: 14px;
+  white-space: nowrap;
+}
+#business .card button {
+  margin-top: 10px;
+}

@@ -56,10 +56,10 @@ fn transfer implements Transfer {
 
 intent Demand<i64>(people:0..50000, fare:0..5000, wait:0..86400, crowd:0..100) -> 0..50000 {
     uses [];
-    ensures result == (people*1000/(1000+fare+wait/3+crowd*4));
+    ensures result == (people*10000/(10000+fare*fare*2+wait*10+crowd*40));
 }
 fn demand implements Demand {
-    return [people, fare, wait, crowd] = people*1000/(1000+fare+wait/3+crowd*4);
+    return [people, fare, wait, crowd] = people*10000/(10000+fare*fare*2+wait*10+crowd*40);
 }
 
 intent Dispatch<i64>(late:0..86400, people:0..20000, wait:0..86400, goal:0..4) -> 0..1728000000 {
@@ -174,4 +174,33 @@ intent Growth<i64>(change:0..14400,elapsed:1..5400,horizon:0..600) -> 0..300 {
 fn growth implements Growth {
     let extra [change,elapsed,horizon] = change*horizon/(elapsed*2);
     return [extra] = extra>300 ? 300 : extra;
+}
+
+// Synthetic passengers per minute, with 1/30 of those waiting leaving
+// the queue each minute. Through stations and hubs generate more demand.
+intent Queue<i64>(waiting:0..6000, branches:1..12, peak:0..1) -> 0..6000 {
+    uses [];
+    ensures result == (waiting*29/30+(8+branches*4)*(peak==1 ? 3 : 1));
+}
+fn queue implements Queue {
+    return [waiting,branches,peak] = waiting*29/30+(8+branches*4)*(peak==1 ? 3 : 1);
+}
+
+// Estimate a run's operating contribution per simulated minute. Penalize
+// occupancy of the track by services that have been slow to clear it.
+intent YieldRate<i64>(tickets:0..3600, fare:0..5000, expense:0..10000000, seconds:1..500000, lost:0..86400) -> -600000000..1080000000 {
+    uses [];
+    ensures result == ((tickets*fare-expense)*60/(seconds+lost));
+}
+fn yieldRate implements YieldRate {
+    return [tickets,fare,expense,seconds,lost] = (tickets*fare-expense)*60/(seconds+lost);
+}
+
+// Adjust the next departure interval from realized demand and operating losses.
+intent Frequency<i64>(occupancy:0..100, loss:0..1) -> 180..1200 {
+    uses [];
+    ensures result == (900-occupancy*7+loss*300);
+}
+fn frequency implements Frequency {
+    return [occupancy,loss] = 900-occupancy*7+loss*300;
 }

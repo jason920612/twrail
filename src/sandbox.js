@@ -1,4 +1,4 @@
-import { isJapan } from './japan.js'
+import { refreshDemand, dispatchCompany, boardPassengers, settle } from './operator.js'
 import { clamp, locate, pose, distance } from './engine.js'
 import { fresh, observe } from './model.js'
 export const rules = {
@@ -83,7 +83,7 @@ export function addTrack(w, from, p, name, type) {
   w.cost += price
   return id
 }
-export function positions(w, route, core, fraction = 0) {
+export function positions(w, route, core, fraction = 0, simulation = false) {
   const list = []
   for (const t of w.trips) {
     let c = w.cars[t.id]
@@ -105,32 +105,31 @@ export function positions(w, route, core, fraction = 0) {
         departed: w.now,
       }
     }
-    if (!c.done)
-      list.push(
-        pose(
-          t,
-          route,
-          c.i,
-          Math.min(
-            route(t.calls[c.i][0], t.calls[c.i + 1][0], t.coast).len,
-            c.d + (c.speed * fraction) / 10,
-          ),
-          c.speed / 10,
-        ),
-      )
+    if (c.done) continue
+    if (simulation) {
+      const a = t.calls[c.i][0],
+        b = t.calls[c.i + 1][0]
+      list.push({ t, a, b, d: c.d, path: route(a, b, t.coast) })
+      continue
+    }
+    list.push(
+      pose(
+        t,
+        route,
+        c.i,
+        Math.min(route(t.calls[c.i][0], t.calls[c.i + 1][0], t.coast).len, c.d + (c.speed * fraction) / 10),
+        c.speed / 10,
+      ),
+    )
   }
   return list
 }
 export function step(w, route, core) {
   const flags = w.flags
   w.now++
-  if (flags.rival && w.now >= w.nextAI) {
-    const lines = Object.values(w.net.lines).filter((l) => isJapan(l[0]) === w.jp)
-    const line = lines[Math.floor(Math.random() * lines.length)]
-    if (line) addTrip(w, line, w.now, route, 'AI')
-    w.nextAI = w.now + 900
-  }
-  const active = positions(w, route, core),
+  refreshDemand(w, core)
+  if (flags.rival && w.now >= w.nextAI) dispatchCompany(w, route, core, addTrip)
+  const active = positions(w, route, core, 0, true),
     occupied = new Map(),
     reserved = new Set()
   for (const v of active) if (v.d > 0) occupied.set([v.a, v.b].sort().join(), v.t.id)
@@ -194,6 +193,7 @@ export function step(w, route, core) {
     if (!c.d) {
       occupied.set(key, t.id)
       c.departed = w.now
+      boardPassengers(w, t, c, path, core)
     }
     if (left < 100 + braking) reserved.add(stationKey)
     c.d += c.speed / 10
@@ -206,22 +206,7 @@ export function step(w, route, core) {
     c.wait = 0
     const ride = Math.round(path.len)
     if (flags.wear) c.wear = Math.min(100, c.wear + ride / 25000)
-    const cost = core.cost(Math.min(30, t.cars), Math.min(5000000, ride), Math.floor(c.wear))
-    const peak = [7, 8, 9, 17, 18, 19].includes(Math.floor(w.now / 3600) % 24)
-    const demand = core.demand(
-      peak ? 620 : 240,
-      w.fare,
-      clamp(w.now - t.calls[c.i][1], 0, 86400),
-      Math.min(100, Math.floor(c.people / t.cars)),
-    )
-    const board = flags.demand ? Math.min(t.cars * 120, Math.ceil(demand * (flags.rival ? 0.65 : 1))) : 0
-    c.people = board
-    if (t.operator !== 'AI') {
-      w.count += board
-      w.income += board * w.fare
-      w.cost += cost
-      w.balance += board * w.fare - cost
-    }
+    const board = settle(w, t, c, path, core)
     t.delay = Math.round((w.now - t.calls[c.i][1]) / 60)
     observe(w.model, [{ id: t.id, kind: t.kind, station: b }], w.now * 1000, core)
     if (c.i === t.calls.length - 1) c.done = true
@@ -245,4 +230,17 @@ export function speedLimit(w, t, c) {
         : 340
   if (flags.wear && c.wear >= 100) limit = 130
   return limit
+}
+export function timetable(w, ids, start, route, repeat, minutes, cars) {
+  if (![start, repeat, minutes, cars].every(Number.isFinite) || ids.length < 2) return []
+  const count = clamp(Math.floor(repeat), 1, 48)
+  const interval = clamp(Math.round(minutes), 1, 180) * 60
+  if (ids.some((s, i) => !w.net.stops[s] || (i && !route(ids[i - 1], s).sections.length))) return []
+  const runs = []
+  for (let i = 0; i < count; i++) {
+    const t = addTrip(w, ids, start + i * interval, route)
+    t.cars = clamp(Math.round(cars), 1, 12)
+    runs.push(t)
+  }
+  return runs
 }
