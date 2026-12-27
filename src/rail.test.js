@@ -1202,3 +1202,54 @@ test('Metro shifts pool origins separately and only change the first leg on the 
   )
   assert.equal(history.terminal.at(-1), -31)
 })
+
+test('Tram motion rebuilds expired stop times and audits without training on expired predictions', () => {
+  const train = {
+    id: 'T·tram',
+    day: '20261227',
+    number: 6,
+    calls: [
+      ['JT601', 100, 100, 1],
+      ['JT602', 220, 220, 2],
+      ['JT603', 340, 340, 3],
+    ],
+  }
+  const row = {
+    seq: 1,
+    at: 145,
+    stopped: true,
+    times: [
+      [1, 100, 145, 30, false],
+      [2, 145, 145, 60, false],
+      [3, 145, 145, 60, false],
+    ],
+  }
+  const snap = { at: 150, trips: { '20261227/T·tram': row } }
+  const audit = { at: 0, pending: {}, bias: {}, history: [] }
+  const trip = updateTrip(train, snap, 0, audit, core)
+  assert.deepEqual(trip.tramFloor, { 2: 220, 3: 340 })
+  const motion = motionTimes(trip, route, core)
+  assert.equal(motion[1][1], 220)
+  assert.equal(motion[2][1], 340)
+  assert.equal(trip.calls[2][1], 145)
+  assert.equal(updateTrip({ ...train, number: 4 }, snap, 0, audit, core).tramFloor, undefined)
+  assert.equal(updateTrip(train, { ...snap, at: 220 }, 0, audit, core).tramFloor, undefined)
+  scoreToei(audit, [trip], snap, 0, core, 150, route)
+  assert.equal(reportToei(audit).pending, 2)
+  row.at = 250
+  row.seq = 2
+  row.times[1] = [2, 235, 250, 30, false]
+  snap.at = 255
+  const next = updateTrip(train, snap, 0, audit, core)
+  scoreToei(audit, [next], snap, 0, core, 255, route)
+  scoreToei(audit, [next], { ...snap, at: 256 }, 0, core, 256, route)
+  audit.tram.push({ before: 4, after: 287, collapsed: true })
+  const stats = reportToei(audit)
+  assert.equal(stats.tram.n, 1)
+  assert.equal(stats.tram.expired, 1)
+  assert.equal(stats.tram.after.hits, 1)
+  assert.equal(stats.tram.after.mae, 15)
+  assert.deepEqual(audit.legs['JT601-JT602'],[135])
+  assert.equal(stats.n, 0)
+  assert.deepEqual(audit.bias, {})
+})

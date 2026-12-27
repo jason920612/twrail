@@ -2,7 +2,7 @@ import { tokyoFiles } from './replay.mjs'
 import fs from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { readFeed, timetable, operatingDay } from './toei-static.mjs'
-import { updateTrip, scoreToei } from '../src/toei.js'
+import { updateTrip, scoreToei, motionTimes, reportToei } from '../src/toei.js'
 
 // Replay only local files. Reconstruct the state from an empty learner in
 // ingestion order so that a later revision cannot influence an earlier ETA.
@@ -11,6 +11,9 @@ export function compareToei(route, core, report) {
   if (!files.length || !fs.existsSync('local/toei.zip')) return null
   const feed = readFeed(fs.readFileSync('local/toei.zip'))
   const audit = { pending: {}, bias: {}, history: [], at: 0 }
+  const baseline = { pending: {}, bias: {}, history: [], at: 0 }
+  const trials = new Map(),
+    paired = []
   let date,
     base,
     accepted = 0
@@ -29,15 +32,43 @@ export function compareToei(route, core, report) {
       base = timetable(feed, when)
     }
     const midnight = Math.floor((when + 32400000) / 86400000) * 86400 - 32400
-    const trips = base
-      .filter((t) => snap.trips[t.day + '/' + t.id.replace('⁻', '')])
-      .map((t) => updateTrip(t, snap, midnight, audit, core))
+    const active = base.filter((t) => snap.trips[t.day + '/' + t.id.replace('⁻', '')])
+    const trips = active.map((t) => updateTrip(t, snap, midnight, audit, core)).filter(Boolean)
+    // Fix the comparison cohort using the former map's issue times. A
+    // shifted ETA outside 1–5 minutes must not silently drop a hard case.
+    const original = active
+      .filter((t) => t.number === 6)
+      .map((t) => updateTrip(t, snap, midnight, baseline, core))
       .filter(Boolean)
+      .map((t) => ({ ...t, tramFloor: undefined }))
+    scoreToei(baseline, original, snap, midnight, core, snap.received, route)
+    for (const t of trips) {
+      if (t.number !== 6) continue
+      const id = t.day + '/' + t.id.replace('⁻', '')
+      const events = new Map(snap.trips[id].times.map((x) => [x[0], x]))
+      const motion = motionTimes(t, route, core)
+      for (const [i, c] of t.calls.entries()) {
+        const key = id + '/' + c[3],
+          f = baseline.pending[key]
+        if (!f) continue
+        if (!f.done && f.issued === snap.received) trials.set(key, midnight + motion[i][1])
+        if (f.done && trials.has(key)) {
+          const actual = events.get(c[3])[1]
+          paired.push([Math.abs(actual - f.eta), Math.abs(actual - trials.get(key))])
+          trials.delete(key)
+        }
+      }
+    }
     scoreToei(audit, trips, snap, midnight, core, snap.received, route)
     accepted++
   }
   return {
     snapshots: accepted,
+    tramAtNewIssue: reportToei(audit).tram,
+    tramAtOriginalIssue: {
+      original: report(paired.map((x) => x[0])),
+      candidate: report(paired.map((x) => x[1])),
+    },
     source: report(audit.history.map((x) => x.raw)),
     motion: report(audit.history.map((x) => x.error)),
     target: 'later GTFS-RT revision, not verified arrival',

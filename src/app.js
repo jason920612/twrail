@@ -932,6 +932,7 @@ function detail() {
     ' 節示意編組' +
     (w && t.operator ? ' · ' + esc(t.operator) + ' 鐵路' : '') +
     (t.toei && !w ? '<br>下一站公告到站 ' + hh(t.calls[v.i + 1][1]) : '') +
+    (t.tramFloor?.[t.calls[v.i + 1][3]] && !w ? '<br>都電推估採用車輛回報與班表站間時距' : '') +
     (t.toei && t.measured && !w
       ? '<br>車輛回報 ' +
         hh(localTime(t.measured * 1000, true)) +
@@ -1846,12 +1847,23 @@ function riskCard() {
 function tokyoCard() {
   if (!tokyo || w || !data.toeiStats) return ''
   const s = data.toeiStats
+  const tram = s.tram
+  const format = (x) => x.mae + ' 秒 · ' + ((100 * x.hits) / tram.n).toFixed(1) + '%'
   return card(
     '<h3>東京都交通局 · 回報校正</h3>' +
       group('動態更新 / 班表版本', trips.filter((t) => t.realtime).length + ' 班 / ' + esc(data.version)) +
       group('已核對 / 等待後續回報', s.n + ' / ' + s.pending) +
       group('已學習站點與路線', s.groups + ' 組') +
       (s.n ? group('原始 / 校正後平均偏差', s.baseline + ' / ' + s.mae + ' 秒') : '') +
+      (tram?.n
+        ? '<h3>都電 · 站間時間重建</h3>' +
+          group('已核對 / 公告時間已過', tram.n + ' / ' + tram.expired + ' 筆') +
+          '<small>平均絕對誤差 · 15 秒內比例</small>' +
+          group('原地圖推估', format(tram.before)) +
+          group('加入班表站間時距', format(tram.after)) +
+          group('誤差 P95', tram.before.p95 + ' → ' + tram.after.p95 + ' 秒') +
+          '<p>以新模型鎖定的相同車次與站序比較。已過期的公告只列入都電對照。</p>'
+        : '<p>都電站間時間重建尚無本版配對。</p>') +
       '<p>預測提前 1 至 5 分鐘鎖定，與來源標註不確定度 30 秒以內的後續回報比較。未列入實際到站達標率。</p>',
   )
 }

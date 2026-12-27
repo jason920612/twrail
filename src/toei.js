@@ -58,6 +58,35 @@ export function updateTrip(t, snap, midnight, learner, core) {
   if (row?.at) {
     result.measured = row.at
     result.atSequence = row.stopped ? row.seq : undefined
+    if (t.number === 6 && row.stopped && row.at <= snap.at && snap.at - row.at <= 60) {
+      const anchor = t.calls.find((c) => c[3] === row.seq)
+      const event = times.get(row.seq)
+      if (anchor && event?.[1] > 0 && event[1] <= row.at && event[3] === 30 && !event[4]) {
+        const floor = {}
+        // A repeated report at the same sequence does not restart the leg.
+        // Consume elapsed time only on that leg, not on subsequent legs.
+        let prev = anchor,
+          bound = sec(event[1])
+        for (const call of t.calls) {
+          const [station, a, , seq] = call
+          const next = times.get(seq)
+          if (seq <= row.seq || next?.[4]) continue
+          const xs = learner?.legs?.[prev[0] + '-' + station] || []
+          const typical = xs.slice().sort((a, b) => a - b)[xs.length >> 1]
+          const duration = core.forecast(
+            Math.max(1, Math.min(14400, a - prev[1])),
+            typical || 0,
+            xs.length,
+            0,
+          )
+          bound = Math.max(sec(row.at), bound + duration)
+          prev = call
+          if (next?.[3] !== 60 || !next[1]) continue
+          if (bound > sec(next[1])) floor[seq] = bound
+        }
+        if (Object.keys(floor).length) result.tramFloor = floor
+      }
+    }
     const event = times.get(row.seq)
     if (!row.stopped && row.point && event?.[4] && event[1] === row.at && row.at <= snap.at)
       result.passing = { point: row.point, seq: row.seq, time: sec(row.at) }
@@ -80,7 +109,7 @@ export function motionTimes(t, route, core) {
       offset += core.runFloor(metres, maxSpeed(t))
     }
     offsets.push(offset)
-    const correction = t.offsets?.[call[3]] || 0
+    const correction = Math.max(t.offsets?.[call[3]] || 0, (t.tramFloor?.[call[3]] ?? -Infinity) - call[1])
     const weight = call[3] === t.atSequence ? 1000000 : 1
     for (const time of [call[1], call[2]]) {
       const b = { value: time + correction - offset, weight, n: 1 }
@@ -161,7 +190,34 @@ export function scoreToei(audit, trips, snap, midnight, core, issued, route) {
       row = snap.trips[trip]
     if (!row) continue
     const events = new Map(row.times.map((x) => [x[0], x]))
+    if (t.number === 6 && row.stopped && row.at <= snap.at) {
+      const i = t.calls.findIndex((c) => c[3] === row.seq)
+      if (i >= 0) {
+        const from = t.calls[i - 1],
+          to = t.calls[i],
+          current = events.get(row.seq)
+        const last = (audit.lastTram ??= {})[trip]
+        if (
+          current?.[3] === 30 &&
+          current[1] > 0 &&
+          current[1] <= row.at &&
+          (!last || last.seq < row.seq)
+        ) {
+          if (from && last?.seq === from[3]) {
+            const elapsed = current[1] - last.at
+            if (elapsed >= 20 && elapsed <= 600) {
+              const xs = ((audit.legs ??= {})[from[0] + '-' + to[0]] ??= [])
+              xs.push(elapsed)
+              if (xs.length > 30) xs.shift()
+            }
+          }
+          audit.lastTram[trip] = { seq: row.seq, at: current[1] }
+        }
+      }
+    }
     const motion = route ? motionTimes(t, route, core) : null
+    const previous =
+      route && t.tramFloor ? motionTimes({ ...t, tramFloor: undefined }, route, core) : motion
     for (const [i, [station, a, , seq]] of t.calls.entries()) {
       const id = trip + '/' + seq,
         f = pending[id]
@@ -183,6 +239,19 @@ export function scoreToei(audit, trips, snap, midnight, core, issued, route) {
       ) {
         const diff = ev[1] - f.eta
         if (Math.abs(diff) > 3600) continue
+        f.done = true
+        if (Number.isFinite(f.tram)) {
+          const samples = (audit.tram ??= [])
+          samples.push({
+            version: f.tramVersion,
+            before: Math.abs(ev[1] - f.tram),
+            after: Math.abs(diff),
+            collapsed: f.raw <= f.issued,
+          })
+          // An already expired source ETA cannot be used as a forecast
+          // baseline or to train the station correction.
+          if (f.raw <= f.issued) continue
+        }
         history.push({ error: Math.abs(diff), raw: Math.abs(ev[1] - f.raw), unc: ev[3], at: snap.at })
         const b = (bias[group] ??= { n: 0, value: 0 })
         const residual = ev[1] - f.raw
@@ -195,23 +264,53 @@ export function scoreToei(audit, trips, snap, midnight, core, issued, route) {
         }
         b.value = core.bias(b.value, Math.max(-180, Math.min(180, residual)))
         b.n++
-        f.done = true
       }
       const eta = midnight + (motion?.[i][1] ?? a)
-      if (!f && eta - issued >= 60 && eta - issued <= 300 && ev?.[3] === 60 && !ev[4] && ev[1] > issued)
-        pending[id] = { eta, raw: ev[1], issued, candidate: bias[group]?.value || 0 }
+      const rebuilt = t.tramFloor?.[seq] != null && seq > row.seq && ev?.[1] > 0
+      if (
+        !f &&
+        eta - issued >= 60 &&
+        eta - issued <= 300 &&
+        ev?.[3] === 60 &&
+        !ev[4] &&
+        (ev[1] > issued || rebuilt)
+      )
+        pending[id] = {
+          eta,
+          raw: ev[1],
+          issued,
+          candidate: bias[group]?.value || 0,
+          ...(t.number === 6 && previous ? { tram: midnight + previous[i][1], tramVersion: 2 } : {}),
+        }
     }
   }
   for (const [id, f] of Object.entries(pending)) if (issued - f.eta > 7200) delete pending[id]
   audit.history = history.slice(-10000)
+  if (audit.tram) audit.tram = audit.tram.slice(-5000)
+  for (const [key, last] of Object.entries(audit.lastTram || {}))
+    if (issued - last.at > 7200) delete audit.lastTram[key]
   audit.at = snap.at
 }
 export function reportToei(audit) {
   const h = audit.history,
     n = h.length
   const mean = (k) => (n ? +(h.reduce((s, x) => s + x[k], 0) / n).toFixed(2) : null)
+  const samples = (audit.tram || []).filter((x) => x.version === 2)
+  const stats = (k) => ({
+    mae: +(samples.reduce((a, x) => a + x[k], 0) / samples.length).toFixed(2),
+    hits: samples.filter((x) => x[k] <= 15).length,
+    p95: samples.map((x) => x[k]).sort((a, b) => a - b)[Math.ceil(samples.length * 0.95) - 1],
+  })
   return {
     n,
+    tram: samples.length
+      ? {
+          n: samples.length,
+          expired: samples.filter((x) => x.collapsed).length,
+          before: stats('before'),
+          after: stats('after'),
+        }
+      : null,
     mae: mean('error'),
     baseline: mean('raw'),
     pending: Object.values(audit.pending).filter((x) => !x.done).length,
