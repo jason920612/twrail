@@ -1,4 +1,5 @@
 import { compareMetro } from './metro-benchmark.mjs'
+import { simulateMinutes } from './sandbox-benchmark.mjs'
 import { compareToei } from './toei-benchmark.mjs'
 import { compareJR } from './jr-benchmark.mjs'
 import { batchStudy, receiptStudy } from '../src/receipt-study.js'
@@ -190,6 +191,7 @@ console.log(
   JSON.stringify(
     {
       tokyo: compareToei(route, core, report),
+      sandboxMinutes: simulateMinutes(net, core),
       jrWindows: compareJR(net, route, core),
       terminalComparison: { fixedDwell: compareTerminals(oldRoute), pooled: compareTerminals(route) },
       metroRuntime: compareMetro(updates, route, core, report),

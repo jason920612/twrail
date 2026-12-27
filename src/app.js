@@ -34,6 +34,7 @@ import {
 import { createMap, color } from './map.js'
 import { geometry, locate, buildTrips, plans, hh, localTime, clamp, distance } from './engine.js'
 import { world, positions, step, timetable, presets, rules } from './sandbox.js'
+import { experimentStats } from './sandbox-minutes.js'
 const $ = (s) => document.querySelector(s)
 const ico = (i, size = 18) => createElement(i, { width: size, height: size }).outerHTML
 const esc = (x) =>
@@ -637,6 +638,7 @@ function render() {
   if (tab === 4) {
     const m = w ? w.model : data.model
     el.innerHTML =
+      (w ? '<div id="minuteExperiment">' + minuteCard() + '</div>' : '') +
       replayCard() +
       tokyoCard() +
       precisionCard() +
@@ -1042,11 +1044,15 @@ function telemetry() {
     return
   }
   const audit = !w && live && data.precision
+  const frozen = w?.cars[selected]?.frozen
   const locked = audit?.locked?.[predictionKey(v.t, v.i + 1, audit.day)]
   $('#telemetry').innerHTML =
     stats(
       stat('推估 km/h', Math.round(v.speed * 3.6)),
-      stat('推估到站', hh((v.t.motion || v.t.calls)[v.i + 1][1])),
+      stat(
+        frozen ? '分鐘盲測 · 鎖定到站' : w ? '表定到站' : '推估到站',
+        hh(frozen?.expected ?? (w ? v.t.calls : v.t.motion || v.t.calls)[v.i + 1][1]),
+      ),
     ) +
     (locked
       ? '<p>首次鎖定 ' +
@@ -1066,6 +1072,34 @@ function telemetry() {
         Math.floor(w.cars[selected].wear) +
         '%</small>'
       : '')
+}
+function minuteCard() {
+  const model = w.experiment
+  const s = experimentStats(model)
+  const rate = (x) => (x.n ? ((100 * x.hits) / x.n).toFixed(1) + '%' : '等待樣本')
+  return card(
+    '<h3>沙盒 · 分鐘資料盲測</h3>' +
+      group(
+        '已核對 / 等待到站',
+        (model?.scored || 0) + ' / ' + Math.max(0, (model?.issued || 0) - (model?.scored || 0)) + ' 筆',
+      ) +
+      (s.n
+        ? stats(
+            stat('誤差 ≤ 15 秒', rate({ ...s.candidate, n: s.n })),
+            stat('平均絕對誤差', s.candidate.mae + ' 秒'),
+          ) +
+          group('已有同路段紀錄 / 總樣本', s.learned + ' / ' + s.n + ' 筆') +
+          '<small>分鐘中點基準 → 站間模型</small>' +
+          group('平均絕對誤差', s.baseline.mae + ' → ' + s.candidate.mae + ' 秒') +
+          group('誤差 P95', s.baseline.p95 + ' → ' + s.candidate.p95 + ' 秒') +
+          group('15 秒內', s.baseline.hits + ' → ' + s.candidate.hits + ' 筆') +
+          group('提前至少 60 秒 · ' + s.ahead.n + ' 筆', rate(s.ahead)) +
+          group(esc(s.last.id) + ' · ' + name(s.last.station), s.last.error + ' 秒偏差') +
+          group('鎖定 / 模擬到站', hh(s.last.expected) + ' / ' + hh(s.last.actual))
+        : '<p>等待列車從車站發車並完成第一段。複製世界時已在途中行駛的區段不計。</p>') +
+      group('缺少發車預測，未計分', (model?.unmatched || 0) + ' 筆') +
+      '<p>發車時依分鐘班表、站距和限速鎖定預測，停車後核對模擬秒數。統計最近 5,000 筆，不列入真實路網實測。</p>',
+  )
 }
 let saves = []
 function controls() {
@@ -1381,6 +1415,14 @@ function refresh(fraction = 0) {
   )
   if (selected && !list.some((v) => v.t.id === selected)) clear()
   telemetry()
+  const experiment = w && $('#minuteExperiment')
+  if (experiment) {
+    const version = [w.experiment?.issued, w.experiment?.scored, w.experiment?.unmatched].join('/')
+    if (experiment.dataset.version !== version) {
+      experiment.dataset.version = version
+      experiment.innerHTML = minuteCard()
+    }
+  }
   cockpit(
     follow,
     w,

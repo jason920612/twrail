@@ -3,6 +3,7 @@ import { buildTrack, curveLimit } from './construction.js'
 import { refreshDemand, dispatchCompany, boardPassengers, settle } from './operator.js'
 import { clamp, locate, pose } from './engine.js'
 import { fresh, observe } from './model.js'
+import { newExperiment, forecastMinute, observeMinute, scoreStop } from './sandbox-minutes.js'
 export const rules = {
   physics: '列車物理',
   signals: '號誌限制',
@@ -42,6 +43,7 @@ export function world(name, net, trips, now, jp, preset, model = fresh()) {
     cars: {},
     goal: 0,
     model: structuredClone(model),
+    experiment: newExperiment(),
     log: [],
     nextAI: now + 10,
     stats: {},
@@ -114,6 +116,7 @@ export function positions(w, route, core, fraction = 0, simulation = false) {
 }
 export function step(w, route, core) {
   const flags = w.flags
+  const experiment = (w.experiment ??= newExperiment())
   w.now++
   refreshDemand(w, core)
   if (flags.rival && w.now >= w.nextAI) dispatchCompany(w, route, core, addTrip)
@@ -185,6 +188,20 @@ export function step(w, route, core) {
     if (!c.d) {
       occupied.set(key, t.id)
       c.departed = w.now
+      const planned = Math.max(0, Math.floor(t.calls[c.i + 1][1] / 60) - Math.floor(dep / 60))
+      c.frozen = forecastMinute(
+        experiment,
+        {
+          key: [t.kind, a, b, Math.round(path.len), maximum, Number(flags.physics)].join('|'),
+          minute: Math.floor(w.now / 60),
+          planned,
+          metres: Math.max(1, Math.round(path.len)),
+          limit: maximum,
+          physics: flags.physics,
+        },
+        c.previousStop,
+        core,
+      )
       boardPassengers(w, t, c, path, core)
     }
     if (left < 100 + braking) reserved.add(stationKey)
@@ -195,6 +212,13 @@ export function step(w, route, core) {
     c.d = 0
     c.go = false
     c.hold = w.now + 25
+    if (c.frozen) {
+      c.previousStop = observeMinute(experiment, c.frozen, Math.floor(w.now / 60), core)
+      scoreStop(experiment, c.frozen, w.now, t.id, b, core, c.departed)
+      delete c.frozen
+    } else {
+      experiment.unmatched++
+    }
     c.wait = 0
     const ride = Math.round(path.len)
     if (flags.wear) c.wear = Math.min(100, c.wear + ride / 25000)
