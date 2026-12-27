@@ -156,3 +156,19 @@ test('Risk comparison uses eligible pre-download ages only and has a separate li
   assert.equal(updated.liveComparison.selected.loss, (votes.fleet.perTrain.T0.risk - 1) ** 2)
   assert.equal(record(updated, snapshot, votes).liveComparison.n, 1)
 })
+test('A high-risk group can veto extra downloads only after independent batches, without blocking network checks', () => {
+  const { filter, decide } = fixture()
+  const live = { n: 30, batches: 2, baseline: 900, updated: 500, avoided: 3, created: 4 }
+  filter.losses.cohort = { live, replay: { ...live, batches: 9 } }
+  assert.equal(decide().reason, 'cohort')
+  live.batches = 3
+  live.n = 29
+  assert.equal(decide().reason, 'cohort')
+  live.n = 30
+  assert.equal(decide().due, false)
+  assert.equal(decide({ due: true }).reason, 'network')
+  live.created = 2
+  assert.equal(decide().reason, 'cohort')
+  live.updated = 900
+  assert.equal(decide().due, false)
+})

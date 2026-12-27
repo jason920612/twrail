@@ -1,3 +1,4 @@
+import { freezeCohort } from './tra-sync.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -1252,4 +1253,43 @@ test('Tram motion rebuilds expired stop times and audits without training on exp
   assert.deepEqual(audit.legs['JT601-JT602'],[135])
   assert.equal(stats.n, 0)
   assert.deepEqual(audit.bias, {})
+})
+
+test('A high-risk sync only scores once the next batch confirms an outcome for that same train', () => {
+  for (const condition of ['eligible', 'low', 'stale', 'empty']) {
+    const f = blankFilter()
+    const feed = (station, at, delay, syncCohort) =>
+      updateFilter(
+        f,
+        [expressTest],
+        { at: at * 1000, rows: [{ id: 'E', station, delay }], syncCohort },
+        core,
+        testTrack,
+      )
+    feed('A', 10, 0)
+    const risk = {
+      fleet: {
+        at: condition === 'stale' ? 9000 : f.at,
+        perTrain: { E: { high: condition !== 'low' }, F: { high: true } },
+      },
+    }
+    const vote = freezeCohort(risk)
+    risk.fleet.perTrain.E.high = false
+    feed('C', 630, 4, vote)
+    vote.ids.length = 0
+    assert.equal(f.losses.cohort.live.n, 0)
+    if (condition === 'empty') updateFilter(f, [expressTest], { at: 700000, rows: [] }, core, testTrack)
+    feed('D', 850, 4)
+    feed('D', 850, 4)
+    const live = f.losses.cohort.live
+    assert.equal(live.n, condition === 'eligible' ? 1 : 0)
+    assert.equal(live.batches, live.n)
+    assert.equal(f.losses.cohort.replay.n, 0)
+    if (live.n) {
+      assert.equal(live.baseline, f.losses.sync.baseline)
+      assert.equal(live.updated, f.losses.sync.updated)
+      assert.equal(live.avoided, 1)
+      assert.equal(live.created, 0)
+    }
+  }
 })

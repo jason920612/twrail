@@ -1,3 +1,4 @@
+import { freezeCohort, syncEvidence, scoreCohort } from './tra-sync.js'
 import {
   trafficAhead,
   trafficDelay,
@@ -6,7 +7,7 @@ import {
   scaledTraffic,
   learnTrafficScale,
 } from './tra-traffic.js'
-import { activeAt, learnDrift } from './tra-drift.js'
+import { activeAt, learnDrift, fleetDecision } from './tra-drift.js'
 import { recordMethods, serviceBand } from './tra-method.js'
 import { delayBand, horizonBand, intervalLimits, intervalTrial, learnIntervals } from './tra-intervals.js'
 // Bayes update over seconds. Bin semantics must be explicit: timestamp
@@ -163,6 +164,27 @@ export function updateFilter(filter, trips, snap, core, route) {
   const refs = profiles(trips),
     byId = new Map(trips.map((t) => [t.id, t]))
   const losses = (filter.losses ??= { n: 0, carry: 0, filtered: 0, selected: 0 })
+  // Use only the pre-download model to reconstruct older archives.
+  const when = snap.decisionAt ?? snap.at
+  const vote =
+    snap.syncCohort ??
+    (filter.at && route
+      ? freezeCohort(
+          fleetDecision(
+            { used: 0, age: (when - filter.at) / 60000, due: false },
+            filter,
+            trips,
+            when,
+            core,
+          ),
+        )
+      : null)
+  const voters = vote && vote.at === filter.at ? vote.ids : []
+  const evidence = (losses.cohort ??= { live: syncEvidence(), replay: syncEvidence() })
+  const batch = filter.shadowCohort
+  const previousVoters = new Set(batch?.ids)
+  const bucket = batch?.live ? evidence.live : evidence.replay
+  const before = bucket.n
   const pairs = []
   const impacts = []
   const comparison = (losses.growth ??= {
@@ -317,6 +339,7 @@ export function updateFilter(filter, trips, snap, core, route) {
                 : 0),
             row.delay,
           )
+          if (previousVoters.has(row.id) && previous.at === batch.at) scoreCohort(bucket, other, selected)
           sync.n++
           sync.baseline += other
           sync.updated += selected
@@ -351,6 +374,8 @@ export function updateFilter(filter, trips, snap, core, route) {
   const ranges = learnIntervals(filter, intervals)
   filter.outcomes = outcomes
   filter.at = snap.at
+  if (bucket.n > before) bucket.batches++
+  filter.shadowCohort = vote ? { at: vote.at, ids: voters.slice(), live: !!snap.syncCohort } : undefined
   filter.shadow = shadow
   for (const [id, state] of Object.entries(filter.trains)) {
     state.intervals = ranges[delayBand(state.minute)]

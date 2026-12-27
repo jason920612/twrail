@@ -2055,6 +2055,21 @@ function riskCard() {
   if (!r || jp || w) return ''
   const time = r.last?.at || data.calibrated
   const fleet = r.fleet
+  const benefit = (label, x) =>
+    x?.n
+      ? '<small>' +
+        label +
+        ' · ' +
+        x.n +
+        ' 筆 / ' +
+        x.batches +
+        ' 批</small>' +
+        group(
+          '平均區間外偏差',
+          (x.baseline / x.n).toFixed(1) + ' → ' + (x.updated / x.n).toFixed(1) + ' 秒',
+        ) +
+        group('避免 / 新增超差', x.avoided + ' / ' + x.created + ' 筆')
+      : ''
   const compare = (title, x) =>
     x?.n
       ? '<small>' +
@@ -2108,11 +2123,19 @@ function riskCard() {
           group('逐班風險模型', fleet.useAdjusted ? '混合時間尺度' : '原模型') +
           compare('今日逐批回放', fleet.check) +
           compare('請求前鎖定', r.liveComparison) +
-          (!fleet.spare
-            ? '<p>保留後續時段額度，暫停提前同步。</p>'
-            : !fleet.benefit
-              ? '<p>同步效益尚未確認，暫停提前同步。</p>'
-              : '')
+          (fleet.evidence
+            ? '<h4>高風險班次 · 同步效益</h4>' +
+              benefit('歷史推算', fleet.evidence.replay) +
+              (benefit('請求前鎖定', fleet.evidence.live) || '<small>等待後續回報核對已鎖定班次</small>') +
+              '<p>略過上次同步 → 使用上次同步。比較下一批回報，偏離分鐘區間超過 15 秒計為超差。歷史推算不影響同步決策。</p>'
+            : '') +
+          (fleet.supported === false
+            ? '<p>高風險組的同步效益不足，暫停提前同步。全網校正仍可運作。</p>'
+            : !fleet.spare
+              ? '<p>保留後續時段額度，暫停提前同步。</p>'
+              : !fleet.benefit
+                ? '<p>同步效益尚未確認，暫停提前同步。</p>'
+                : '')
         : '') +
       (r.last
         ? (r.last.reason === 'cohort' ? group('上次提前同步', r.last.high + ' 班高風險') : '') +

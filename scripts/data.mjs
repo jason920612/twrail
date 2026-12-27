@@ -1,3 +1,4 @@
+import { freezeCohort } from '../src/tra-sync.js'
 import { refreshNotices, noticesAt } from './notices.mjs'
 import { noticeIndex } from '../src/notices.js'
 import { replayDay, metroAt, replayInfo } from './replay.mjs'
@@ -267,6 +268,7 @@ async function update(region, decisionAt, risk) {
   if (busy[region]) return busy[region]
   busy[region] = (async () => {
     try {
+      const cohort = region === 'tw' ? freezeCohort(risk) : undefined
       const snap = await (region === 'jp' ? japan() : tdx(undefined, decisionAt, risk))
       if (!snap.at || Math.abs(Date.now() - snap.at) > 300000) throw Error('來源已過期')
       if (latest[region]?.at >= snap.at) {
@@ -275,7 +277,10 @@ async function update(region, decisionAt, risk) {
       }
       observe(model, snap.rows, snap.at, rail)
       snap.received = Date.now()
-      if (region === 'tw' && decisionAt) snap.decisionAt = decisionAt
+      if (region === 'tw' && decisionAt) {
+        snap.decisionAt = decisionAt
+        if (cohort) snap.syncCohort = cohort
+      }
       if (region === 'jp') {
         const trips = buildTrips({ model, snap }, true, network, route, rail)
         updateWindows(jrWindows, snap, trips, route, rail, snap.received)

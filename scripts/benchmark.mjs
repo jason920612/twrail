@@ -142,7 +142,8 @@ for (const file of fs.readdirSync('local').sort()) {
     if (full.losses?.methods) traMethods.push({ day: match[1], ...full.losses.methods })
     if (full.losses?.scales) traScales.push({ day: match[1], ...full.losses.scales })
     traCoverage.withPassing += full.losses?.n || 0
-    if (full.drift) driftDays.push({ day: match[1], ...driftSummary(full.drift), last })
+    if (full.drift)
+      driftDays.push({ day: match[1], ...driftSummary(full.drift), cohort: full.losses?.cohort, last })
     if (full.drift) bandHistory.push({ date, stats: dailyBands(full.drift) })
     for (const [key, value] of Object.entries(full.losses?.sync || {})) sync[key] = (sync[key] || 0) + value
     for (const [key, value] of Object.entries(full.losses?.traffic || {}))

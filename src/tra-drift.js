@@ -1,3 +1,4 @@
+import { cohortBenefit } from './tra-sync.js'
 import { tdxBudget } from './tdx-budget.js'
 // Compare age alone with age plus the last delay band. A hit here means
 // exceeding both plausible minute conventions by more than 15 seconds.
@@ -218,7 +219,10 @@ export function fleetDecision(base, filter, trips, now, core) {
   const reserve = quota.reserved + 1
   const spare = quota.available > 1
   const sync = filter.losses?.sync
-  const benefit = !!(sync?.n >= 30 && sync.updated < sync.baseline && sync.updatedMiss <= sync.baselineMiss)
+  const evidence = filter.losses?.cohort
+  const supported = cohortBenefit(evidence?.live)
+  const benefit =
+    supported && !!(sync?.n >= 30 && sync.updated < sync.baseline && sync.updatedMiss <= sync.baselineMiss)
   const early = !base.due && base.age >= 5 && spare && benefit && high >= required
   return {
     ...base,
@@ -226,6 +230,18 @@ export function fleetDecision(base, filter, trips, now, core) {
     active,
     due: base.due || early,
     reason: base.due ? 'network' : early ? 'cohort' : null,
-    fleet: { ...summary, threshold, high, required, spare, reserve, benefit, perTrain },
+    fleet: {
+      ...summary,
+      at: filter.at,
+      evidence,
+      supported,
+      threshold,
+      high,
+      required,
+      spare,
+      reserve,
+      benefit,
+      perTrain,
+    },
   }
 }
