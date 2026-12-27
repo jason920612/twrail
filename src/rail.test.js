@@ -244,11 +244,64 @@ test('metro arrival reports remain separate from TRA, and route changes require 
     kind: '區間',
     calls: [
       ['1000', taipei[1] + 80, taipei[1] + 200],
-      ['1010', taipei[1] + 400, taipei[1] + 425],
+      ['1030', taipei[1] + 400, taipei[1] + 425],
     ],
   }
-  const search = (walk) => plans([...tr, onward], tr[0].calls[0][0], '1010', 50400, route, core, walk)
+  const search = (walk) => plans([...tr, onward], tr[0].calls[0][0], '1030', 50400, route, core, walk)
   assert.equal(search(300).length, 0)
   assert.equal(search(120)[0].legs[1].walkFrom, net.transfers['1000'])
   assert.equal(metroTrips(metro, when + 200000, route, core).length, 0)
+})
+import { normalizeHSR, standardFare, hsrLine } from './hsr.js'
+test('official daily high-speed timetable normalizes overnight calls without confusing TRA IDs', () => {
+  const input = [
+    {
+      TrainDate: '2026-12-27',
+      DailyTrainInfo: { TrainNo: '1698' },
+      StopTimes: [
+        { StationID: '1070', DepartureTime: '22:20:00' },
+        { StationID: '1000', ArrivalTime: '00:19:00', DepartureTime: '00:22:00' },
+        { StationID: '0990', ArrivalTime: '00:30:00' },
+      ],
+    },
+  ]
+  const [t] = normalizeHSR(input, '20261227')
+  assert.equal(t.id, 'H1698')
+  assert.deepEqual(t.calls.at(-1), ['H0990', 88200, 88200])
+  assert.throws(() => normalizeHSR(input, '20261226'))
+  assert.equal(standardFare(net.fares, 'H1000', 'H1070'), 1490)
+  assert.equal(standardFare(net.fares, 'H1040', 'H1000'), 700)
+  assert.equal(hsrLine.length, 12)
+  assert.ok(route('H0990', 'H1070').len > 340000 && route('H0990', 'H1070').len < 360000)
+  for (let i = 1; i < hsrLine.length; i++) assert.ok(route(hsrLine[i - 1], hsrLine[i]).points.length > 5)
+  assert.equal(locate(t, 80400, route, core).speed, 0)
+  assert.ok(locate(t, 84500, route, core).speed <= 300 / 3.6)
+  assert.equal(core.cruise(0, 150000), 0)
+  assert.equal(core.cruise(500000, 150000), 500000)
+  assert.equal(core.cruise(1000000, 150000), 1000000)
+})
+test('three-system interchange preserves the fare and walk requirements', () => {
+  const rail = {
+    hsr: true,
+    kind: '高鐵',
+    id: 'H001',
+    calls: [
+      ['H1000', 200, 300],
+      ['H1040', 3600, 3700],
+    ],
+  }
+  const local = {
+    kind: '區間',
+    id: '20',
+    calls: [
+      ['3340', 3800, 3900],
+      ['3300', 4500, 4600],
+    ],
+  }
+  assert.ok(route.transfers.get('H1000').includes('MBL12'))
+  const a = plans([rail, local], 'MBL12', '3300', 0, route, core, 300)
+  assert.equal(a[0].legs[0].walkFrom, 'MBL12')
+  assert.equal(a[0].legs[0].fare, 700)
+  assert.equal(a[0].legs[1].walkFrom, 'H1040')
+  assert.equal(plans([rail, local], 'MBL12', '3300', 0, route, core, 301).length, 0)
 })

@@ -1,3 +1,4 @@
+import { normalizeHSR } from '../src/hsr.js'
 import {
   blankFilter,
   updateFilter,
@@ -86,9 +87,9 @@ export async function schedule(day) {
 }
 let token,
   expire = 0
-async function tdx() {
+async function tdx(day) {
   const lock = 'local/tdx.lock',
-    cache = 'local/tdx-cache.json'
+    cache = day ? 'local/hsr-' + day + '.json' : 'local/tdx-cache.json'
   let fd
   try {
     fd = fs.openSync(lock, 'wx')
@@ -106,7 +107,7 @@ async function tdx() {
     }
     save('local/tdx-limit.json', { next: Date.now() + 60000 })
     try {
-      const snap = await requestTDX()
+      const snap = await requestTDX(day)
       save(cache, snap)
       return snap
     } catch (e) {
@@ -121,7 +122,7 @@ async function tdx() {
     fs.unlinkSync(lock)
   }
 }
-async function requestTDX() {
+async function requestTDX(day) {
   const { TDX_CLIENT_ID, TDX_CLIENT_SECRET } = process.env
 
   if (Date.now() > expire) {
@@ -153,6 +154,18 @@ async function requestTDX() {
       ).json()
     token = credentials.access_token
     expire = Date.now() + (credentials.expires_in - 60) * 1000
+  }
+  if (day) {
+    const iso = day.slice(0, 4) + '-' + day.slice(4, 6) + '-' + day.slice(6)
+    const raw = await (
+      await get(
+        'https://tdx.transportdata.tw/api/basic/v2/Rail/THSR/DailyTimetable/TrainDate/' +
+          iso +
+          '?$format=JSON',
+        { headers: { Authorization: 'Bearer ' + token } },
+      )
+    ).json()
+    return normalizeHSR(raw, day)
   }
   const data = await (
     await get('https://tdx.transportdata.tw/api/basic/v3/Rail/TRA/TrainLiveBoard?$format=JSON', {
@@ -301,6 +314,7 @@ async function auditPredictions(region) {
     }
     if (!jp) {
       data.delayState = secondsState(day, data.trains, now).trains
+      data.hsr = read('local/hsr-' + day + '.json', [])
       data.when = now
     }
     const trains = buildTrips(data, jp, network, route, rail)
@@ -374,13 +388,28 @@ export function setup(server) {
       const budget = read('local/budget.json', {})
       risk.used = budget.day === day ? budget.used : 0
       risk.active = active
-      if (!allowed(risk, budget, clock)) return
+      const needsHSR =
+        !fs.existsSync('local/hsr-' + day + '.json') && read('local/hsr-attempt.json', {}).day !== day
+      const calibrate = allowed(risk, budget, clock)
+      if (!calibrate && (!needsHSR || risk.used >= 48 || clock < (budget.next || 0))) return
       if (!process.env.TDX_CLIENT_ID && !fs.existsSync(process.env.LOCALAPPDATA + '/TWRAIL/tdx.xml')) {
         risk.unavailable = true
         return
       }
       if (clock < read('local/tdx-limit.json', {}).next) return
       save('local/budget.json', { day, used: ++risk.used, next: clock + 300000 })
+      if (needsHSR && !calibrate) {
+        save('local/hsr-attempt.json', { day })
+        try {
+          await tdx(day)
+        } catch (e) {
+          save('local/hsr-attempt.json', {
+            day,
+            issue: e.message.startsWith('HTTP ') ? e.message : '高鐵班表讀取失敗',
+          })
+        }
+        return
+      }
       const scheduleNow = await schedule(day)
       const before = secondsState(day, scheduleNow, clock)
       const refs = profiles(scheduleNow)
@@ -462,6 +491,20 @@ export function setup(server) {
           schedule(day),
           schedule(date(when - 86400000)).catch(() => []),
         ])
+        result.hsr = read('local/hsr-' + day + '.json', [])
+        const prevHighSpeed = read('local/hsr-' + date(when - 86400000) + '.json', [])
+        result.hsr.push(
+          ...prevHighSpeed
+            .filter((t) => t.calls.at(-1)[1] >= 86400)
+            .map((t) => ({
+              ...t,
+              id: t.id + '⁻',
+              calls: t.calls.map(([s, a, d]) => [s, a - 86400, d - 86400]),
+            })),
+        )
+        result.hsrStatus = result.hsr.length
+          ? '已快取'
+          : read('local/hsr-attempt.json', {}).issue || '無此日快取'
         result.when = when
         const filter = secondsState(day, today, when)
         result.delayState = filter.trains

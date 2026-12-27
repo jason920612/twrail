@@ -1,3 +1,5 @@
+import { interchanges } from './planner.js'
+export { plans } from './planner.js'
 import { profiles, inferCalls } from './quantized.js'
 import { applyBias } from './precision.js'
 import { predictNext } from './model.js'
@@ -58,12 +60,8 @@ export function geometry(net) {
     cache.set(key, path)
     return path
   }
-  route.transfers = new Map()
-  for (const [a, b] of Object.entries(net.transfers || {})) {
-    if (!net.stops[a] || !net.stops[b]) continue
-    route.transfers.set(a, b)
-    route.transfers.set(b, a)
-  }
+  route.transfers = interchanges(net)
+  route.fares = net.fares
   return route
 }
 export function point(path, d) {
@@ -76,7 +74,8 @@ export function point(path, d) {
   return points[i].map((x, j) => points[i - 1][j] + (x - points[i - 1][j]) * f)
 }
 export function buildTrips(data, jp, net, route, core) {
-  return applyBias(rawTrips(data, jp, net, route, core), data.bias).concat(jp ? [] : data.metro || [])
+  const runs = rawTrips(data, jp, net, route, core)
+  return applyBias(jp ? runs : runs.concat(data.hsr || []), data.bias).concat(jp ? [] : data.metro || [])
 }
 function rawTrips(data, jp, net, route, core) {
   const rows = data.snap?.rows || data.snap?.prior || [],
@@ -165,6 +164,15 @@ export function locate(t, now, route, core) {
   const dur = clamp(arr - dep, 1, 90000),
     elapsed = clamp(now - dep, 0, dur)
 
+  if (t.hsr) {
+    // With two symmetric ramps the distance is peak speed times (duration - ramp).
+    const avg = path.len / dur
+    const ramp = Math.max(0.01, Math.min(0.25, 140 / dur, 1 - avg / (300 / 3.6)))
+    const phase = Math.round((elapsed * 1000000) / dur)
+    const fraction = core.cruise(phase, Math.round(ramp * 1000000)) / 1000000
+    const speed = (avg * Math.min(1, elapsed / dur / ramp, (dur - elapsed) / dur / ramp)) / (1 - ramp)
+    return pose(t, route, i, path.len * fraction, speed)
+  }
   const phase =
     dur <= 9000
       ? core.progress(Math.round(elapsed * 10), dur * 10)
@@ -213,70 +221,6 @@ export function pose(t, route, i, d, speed) {
     bearing: (Math.atan2((q[0] - r[0]) * Math.cos((p[1] * Math.PI) / 180), q[1] - r[1]) * 180) / Math.PI,
   }
 }
-// Timetable scan with up to two changes, maintaining attainable arrivals per station.
-export function plans(trains, from, to, now, route, core, walk = 300) {
-  const results = [],
-    seen = new Set()
-  let state = new Map([[from, { arrival: now, legs: [], price: 0 }]])
-  for (let round = 0; round < 3; round++) {
-    const next = new Map()
-    for (const t of trains) {
-      let boarded
-      for (const [s, arr, dep] of t.calls) {
-        if (boarded) {
-          const { origin, start, prev } = boarded
-          if (arr > start) {
-            const price =
-              prev.price +
-              Math.max(
-                15,
-                Math.round((route(origin, s, t.coast).len / 1000) * (t.kind.startsWith('區') ? 1.72 : 2.8)),
-              )
-            const item = {
-              arrival: arr,
-              price,
-              legs: [
-                ...prev.legs,
-                {
-                  id: t.id,
-                  kind: t.kind,
-                  origin,
-                  walkFrom: prev.legs.length && prev.legs.at(-1).s !== origin ? prev.legs.at(-1).s : null,
-                  s,
-                  start,
-                  arr,
-                  chance: round
-                    ? core.transfer(clamp(Math.floor(start - prev.arrival), 0, 86400), walk, 180)
-                    : 100,
-                },
-              ],
-            }
-            if (s === to && !seen.has(t.id)) {
-              results.push(item)
-              seen.add(t.id)
-            }
-            if (!next.has(s) || next.get(s).arrival > arr) next.set(s, item)
-          }
-        }
-        const other = route.transfers?.get(s)
-        const candidates = [state.get(s), round && other ? state.get(other) : null]
-          .filter(Boolean)
-          .sort((a, b) => a.arrival - b.arrival)
-        const prev = candidates.find((v) => !v.legs.some((l) => l.id === t.id))
-        if (
-          !boarded &&
-          prev &&
-          dep >= prev.arrival + (round ? walk : 0) &&
-          !prev.legs.some((l) => l.id === t.id)
-        )
-          boarded = { origin: s, start: dep, prev }
-      }
-    }
-    state = next
-  }
-  return results.sort((a, b) => a.arrival - b.arrival)
-}
-
 // Retain the scheduled order for consecutive stops with no planned overtake.
 // A late leading service may hold the following train. A direct report wins.
 export function propagate(service, baseline, core, since = 0) {

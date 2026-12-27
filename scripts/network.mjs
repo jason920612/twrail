@@ -1,3 +1,4 @@
+import { hsrStations, hsrLine } from '../src/hsr.js'
 import { metroNetwork } from './metro-network.mjs'
 import { jpId, centers, corridors } from '../src/japan.js'
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
@@ -84,6 +85,20 @@ async function matchTracks(stops, lines, z, subway = false) {
     for (let i = Math.floor(x - (subway ? 0.15 : 0.45)); i <= x + (subway ? 0.15 : 0.45); i++)
       for (let j = Math.floor(y - (subway ? 0.15 : 0.45)); j <= y + (subway ? 0.15 : 0.45); j++)
         tiles.add(i + '-' + j)
+  }
+  if (lines['台灣高鐵']) {
+    for (const [i, s] of hsrLine.entries()) {
+      if (!i) continue
+      const a = stops[hsrLine[i - 1]].p,
+        b = stops[s].p
+      for (let k = 1; k < 12; k++) {
+        const [lon, lat] = a.map((v, j) => v + ((b[j] - v) * k) / 12)
+        const x = ((lon + 180) / 360) * n,
+          y = ((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) * n) / 2
+        for (let dx = -0.6; dx < 0.7; dx += 0.6)
+          for (let dy = -0.6; dy < 0.7; dy += 0.6) tiles.add(Math.floor(x + dx) + '-' + Math.floor(y + dy))
+      }
+    }
   }
   const url = (await (await fetch('https://tiles.openfreemap.org/planet')).json()).tiles[0]
   const nodes = new Map(),
@@ -222,9 +237,35 @@ async function matchTracks(stops, lines, z, subway = false) {
   console.log('straight', Object.values(edges).filter((p) => p.length === 2).length)
   return edges
 }
+const interchange = []
+for (const [code, name, x, y, tra] of hsrStations) {
+  const key = 'H' + code
+  stops[key] = { name: '高鐵' + name, p: [x, y], hsr: true }
+  if (tra) interchange.push([key, tra])
+}
+lines['台灣高鐵'] = hsrLine
 const edges = await matchTracks(stops, lines, 11)
 const metro = await metroNetwork()
 Object.assign(edges, await matchTracks(metro.stops, metro.lines, 14, true))
 Object.assign(stops, metro.stops)
 Object.assign(lines, metro.lines)
-writeFileSync('public/network.json', JSON.stringify({ stops, lines, edges, transfers: metro.transfers }))
+const faresURL = 'https://www.thsrc.com.tw/ArticleContent/743c51ac-124d-4b1a-a57b-1fd820848032'
+const html = await (await fetch(faresURL)).text()
+const table = html.match(/<table[\s\S]*?<\/table>/i)[0]
+const rows = [...table.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)].map((r) =>
+  r[1]
+    .replace(/<[^>]*>/g, ' ')
+    .replaceAll(',', '')
+    .trim()
+    .split(/\s+/),
+)
+const fares = hsrStations.map(([, name], i) => {
+  const row = rows.find((r) => r[0] === name)
+  if (!row || row[i + 1] !== '-' || row.slice(1, i + 1).some((v) => !Number(v)))
+    throw Error('Fare format changed at ' + name)
+  return row.slice(1, i + 1).map(Number)
+})
+writeFileSync(
+  'public/network.json',
+  JSON.stringify({ stops, lines, edges, transfers: metro.transfers, interchange, fares }),
+)

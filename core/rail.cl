@@ -144,3 +144,15 @@ fn recovery implements Recovery {
     let slack [scheduled, usual, dwell] = ((scheduled>usual ? scheduled-usual : 0) + (dwell>30 ? dwell-30 : 0))/3;
     return [late, slack] = late < slack ? late : slack;
 }
+// Symmetric acceleration, cruise, braking. Units are parts per million.
+intent Cruise<i64>(t:0..1000000,ramp:10000..400000) -> -100000000..100000000 {
+    uses [];
+    ensures result == (t<ramp ? t*t*500000/(ramp*(1000000-ramp)) :
+       t>1000000-ramp ? 1000000-(1000000-t)*(1000000-t)*500000/(ramp*(1000000-ramp)) :
+       (2*t-ramp)*500000/(1000000-ramp));
+}
+fn cruise implements Cruise {
+    return [t,ramp] = t<ramp ? t*t*500000/(ramp*(1000000-ramp)) :
+       t>1000000-ramp ? 1000000-(1000000-t)*(1000000-t)*500000/(ramp*(1000000-ramp)) :
+       (2*t-ramp)*500000/(1000000-ramp);
+}

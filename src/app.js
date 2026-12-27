@@ -103,7 +103,15 @@ function stopJourney() {
 function trackPlan(index) {
   const item = options[index]
   if (!item) return
-  journey = { legs: structuredClone(item.legs), index: 0, walk, to, warn: false }
+  journey = {
+    legs: structuredClone(item.legs),
+    index: 0,
+    walk,
+    to,
+    warn: false,
+    walkTo: item.walkTo,
+    finish: item.arrival,
+  }
   view.journey(item.legs.map((l) => route(l.origin, l.s, trips.find((t) => t.id === l.id)?.coast).points))
   $('#journey').hidden = false
   showTrip()
@@ -114,6 +122,16 @@ function showTrip() {
     leg = j.legs[j.index],
     next = j.legs[j.index + 1]
   if (!leg) {
+    if (j.walkTo && now < j.finish) {
+      $('#journey').innerHTML =
+        '<div>步行至 ' +
+        name(j.walkTo) +
+        ' · 預計 ' +
+        hh(j.finish) +
+        ' 抵達</div>' +
+        btn('untrack', ico(X), 'plain')
+      return
+    }
     toast('已到達目的站')
     stopJourney()
     return
@@ -437,10 +455,13 @@ function render() {
       metroCard() +
       card(
         '<h3>' +
-          (jp ? 'JR 西日本 · 關西四線' : '國營臺灣鐵路') +
+          (jp ? 'JR 西日本 · 關西四線' : '台灣鐵路 · 高鐵與北捷') +
           '</h3>' +
           group('班次資料', trips.length + ' 筆') +
           group('資料日期', esc(data.day)) +
+          (!jp
+            ? group('台灣高鐵', data.hsr?.length ? data.hsr.length + ' 班 · 班表推估' : esc(data.hsrStatus))
+            : '') +
           group(
             '動態來源',
             esc(
@@ -510,7 +531,11 @@ function plan() {
           '<div class="between"><b>' +
             hh(r.arrival).slice(0, 5) +
             ' 抵達</b><small>' +
-            (jp ? '票價待查' : '約 NT$' + r.price) +
+            (jp
+              ? '票價待查'
+              : r.legs.every((l) => l.kind === '高鐵')
+                ? '標準對號 NT$' + r.price
+                : '約 NT$' + r.price) +
             '</small></div>' +
             r.legs
               .map(
@@ -531,6 +556,7 @@ function plan() {
                   '</div>',
               )
               .join('') +
+            (r.walkTo ? '<p>步行至 ' + name(r.walkTo) + ' · ' + walk / 60 + ' 分鐘</p>' : '') +
             btn('track', '地圖與到站提醒', 'full', index),
         ),
       )
@@ -566,13 +592,15 @@ function detail() {
       btn('follow', '自由', '', ''),
     ) +
     '<p>' +
-    (t.metro && !w
-      ? '北捷進站推算 · 暫編識別碼'
-      : w || jp || t.observed
-        ? source()
-        : data?.snap?.prior
-          ? '模型推估'
-          : '班表推估') +
+    (t.hsr && !w
+      ? '台灣高鐵 · 班表推估'
+      : t.metro && !w
+        ? '北捷進站推算 · 暫編識別碼'
+        : w || jp || t.observed
+          ? source()
+          : data?.snap?.prior
+            ? '模型推估'
+            : '班表推估') +
     ' · ' +
     t.cars +
     ' 節示意編組' +

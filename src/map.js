@@ -1,3 +1,4 @@
+import { rollingStock } from './stock.js'
 import { services } from './metro.js'
 import maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
@@ -158,7 +159,9 @@ export function createMap(click) {
       .setData(
         geo(
           Object.entries(net.edges).map(([key, p]) =>
-            feature('LineString', p, { color: colors[key] || '#4bdac1' }),
+            feature('LineString', p, {
+              color: colors[key] || (key.startsWith('H') ? '#ff9a4e' : '#4bdac1'),
+            }),
           ),
         ),
       )
@@ -300,6 +303,7 @@ export function createMap(click) {
 function trainsLayer() {
   const scene = new THREE.Scene(),
     cam = new THREE.Camera()
+  const drawCars = rollingStock(scene)
   const cube = new THREE.BoxGeometry(),
     material = new THREE.MeshLambertMaterial()
   const mesh = new THREE.InstancedMesh(cube, material, 28000)
@@ -352,7 +356,11 @@ function trainsLayer() {
       for (const [edge, path] of Object.entries(this.net.edges)) {
         const type = styles[edge],
           z = type === '高架' ? 7 : 0
-        if (!edge.includes('X') && distance(path[0], map.getCenter().toArray()) > 35000) continue
+        if (
+          !edge.includes('X') &&
+          distance(path[0], map.getCenter().toArray()) > (edge.startsWith('H') ? 72000 : 35000)
+        )
+          continue
         for (let i = 1; i < path.length; i++) {
           const [x, y] = xy(path[i])
           if (Math.abs(x) > radius || Math.abs(y) > radius) continue
@@ -388,47 +396,7 @@ function trainsLayer() {
             box(x - 6 * Math.sin(r), y + 6 * Math.cos(r), z + 0.65, 90, 6, 1.3, r, 0x98aaba)
         }
       }
-      for (const v of this.poses) {
-        const { t, sample } = v
-        const z = (styles[v.a + '-' + v.b] || styles[v.b + '-' + v.a]) === '高架' ? 7 : 0
-        for (let j = 0; j < Math.min(20, t.cars || 8); j++) {
-          const [x, y] = xy(sample(-j * 20 - 1)),
-            [u, w] = xy(sample(-j * 20 - 20))
-          const r = Math.atan2(y - w, x - u),
-            c = Math.cos(r),
-            s = Math.sin(r)
-          if (Math.hypot(y - w, x - u) < 1) continue
-          function car(dx, dy, dz, l, b, h, col) {
-            box((x + u) / 2 + dx * c - dy * s, (y + w) / 2 + dx * s + dy * c, z + dz, l, b, h, r, col)
-          }
-          const limited = t.kind.includes('自強') || t.kind === '特急'
-          car(0, 0, 2.63, 19, 2.95, 3.12, limited ? 0xfbfafa : 0xbac6cf)
-          car(-9.7, 0, 2.25, 0.62, 2.2, 2.3, 0x1d2833)
-          if (map.getZoom() > 16) {
-            for (const dx of limited ? [-8, 8] : [-7, 0, 7]) {
-              car(dx, 0, 2.5, 1.68, 3.035, 2.65, 0x869aaa)
-              car(dx, 0, 3, 1.16, 3.055, 1.1, 0x193551)
-              car(dx, 0, 2.55, 0.08, 3.09, 2.65, 0x203849)
-            }
-            if (j % 3 === 1) {
-              car(0, 0, 4.65, 2.1, 0.3, 0.55, 0x445360)
-              car(0, 0, 5, 0.15, 2.6, 0.15, 0x95a7ba)
-            }
-          }
-          car(0, 0, 2.18, 19.04, 3, 0.38, color(t))
-          car(0, 0, 4.28, 18.5, 2.75, 0.19, 0xb8c6ce)
-          for (const dx of [-6, 6]) {
-            car(dx, 0, 4.5, 3, 1.8, 0.3, 0x738596)
-            car(dx, 0, 0.85, 3, 2.5, 0.75, 0x202735)
-          }
-          for (let dx = -8; dx <= 8; dx += 2)
-            car(dx, 0, 3.08, 1.5, 3.01, 1, this.light < 0.2 ? 0xffce79 : 0x152d44)
-          if (!j) {
-            car(9.55, 0, 3.1, 0.22, 2.8, 1.6, 0x163347)
-            for (const y of [-1, 1]) car(9.7, y, 1.95, 0.3, 0.45, 0.32, 0xffffb3)
-          }
-        }
-      }
+      drawCars(this.poses, xy, styles, this.light < 0.2)
       mesh.count = n
       mesh.instanceMatrix.needsUpdate = true
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true

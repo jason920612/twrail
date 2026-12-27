@@ -154,7 +154,17 @@ export function step(w, route, core) {
       (!flags.ai && !c.manual && !c.go && c.d === 0)
     const left = path.len - c.d,
       approach = flags.signals && reserved.has(stationKey)
-    let limit = flags.weather ? 240 : 340
+    let limit = t.hsr
+      ? flags.weather
+        ? 680
+        : 833
+      : t.metro
+        ? flags.weather
+          ? 180
+          : 220
+        : flags.weather
+          ? 240
+          : 340
     if (flags.wear && c.wear >= 100) limit = 130
     const braking = core.braking(clamp(c.speed, 0, 1400), 10)
     const duration = clamp(t.calls[c.i + 1][1] - dep, 1, 14400)
