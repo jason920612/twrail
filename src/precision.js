@@ -134,7 +134,7 @@ export function applyBias(trips, bias) {
       const call = t.calls[i],
         b = bias[biasGroup(t, call[0])]
       if (!b || b.n < 3 || !b.value) continue
-      const min = t.calls[i - 1][2] + 1 - call[1],
+      const min = Math.max(t.calls[i - 1][2], t.motion?.[i - 1]?.[2] ?? -Infinity) + 1 - call[1],
         max = (t.calls[i + 1]?.[1] ?? Infinity) - 1 - call[2]
       if (min > max || min > 0 || max < 0) continue
       const correction = Math.max(min, Math.min(max, b.value))

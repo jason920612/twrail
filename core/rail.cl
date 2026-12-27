@@ -328,3 +328,13 @@ fn recentWeight implements RecentWeight {
     let gain [saved,samples] = saved*1000/(samples+20);
     return [gain] = gain > 1000 ? 1000 : gain;
 }
+
+// Most recent 31 same-direction station intervals. Larger corrections
+// require more evidence. Return 1 only when the historical spread permits it.
+intent StationEvidence<i64>(samples:0..31, spread:0..1800000, change:0..1800) -> 0..1 {
+    uses [];
+    ensures result == (samples<3 ? 0 : (change>600 ? 0 : (samples<5 ? (change>240 ? 0 : (spread>20000 ? 0 : 1)) : (spread>60000 ? 0 : 1))));
+}
+fn stationEvidence implements StationEvidence {
+    return [samples,spread,change] = samples<3 ? 0 : (change>600 ? 0 : (samples<5 ? (change>240 ? 0 : (spread>20000 ? 0 : 1)) : (spread>60000 ? 0 : 1)));
+}

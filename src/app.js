@@ -1050,6 +1050,14 @@ function detail() {
           : '') +
         (t.quantized.passing ? '<br>沿途通過 ' + name(t.quantized.station) + ' · 不停靠' : '')
       : '') +
+    (!w && t.stationShift
+      ? '<br>在站至下一站校正 ' +
+        (t.stationShift > 0 ? '+' : '') +
+        t.stationShift +
+        ' 秒 · 同區間 ' +
+        t.stationSpan.samples +
+        ' 筆'
+      : '') +
     (!w && t.window?.applied
       ? (t.window.clockStart ? '<br>位置切換時間校正 ' : '<br>站間校正 ') +
         (t.windowShift > 0 ? '+' : '') +
@@ -2241,6 +2249,24 @@ function jrCard() {
   const s = data.jrWindows
   if (w || !jp || tokyo || !s) return ''
   const counts = [s.inside ?? 0, s.uncertain ?? s.n - s.miss, s.miss]
+  const station = s.stations
+  const compareStation = (label, x) =>
+    x
+      ? '<small>' +
+        label +
+        ' · ' +
+        x.n +
+        ' 筆</small>' +
+        group('平均絕對差', x.base.mae + ' → ' + x.selected.mae + ' 秒') +
+        group(
+          '相差 15 秒內',
+          ((100 * x.base.hits) / x.n).toFixed(1) +
+            '% → ' +
+            ((100 * x.selected.hits) / x.n).toFixed(1) +
+            '%',
+        ) +
+        group('偏差 P95', x.base.p95 + ' → ' + x.selected.p95 + ' 秒')
+      : ''
   const c = s.clock
   const metric = (x) => x.mae + ' 秒 · ' + ((100 * x.hits) / c.n).toFixed(1) + '%'
   const clock = c
@@ -2276,6 +2302,18 @@ function jrCard() {
       )
     : ''
   return (
+    (station?.paths
+      ? card(
+          '<h3>關西 · 在站推估下一站</h3>' +
+            group('已累積至少 3 筆的區間', station.paths + ' 組') +
+            (station.all
+              ? compareStation('全部配對', station.all) +
+                compareStation('採用校正', station.used) +
+                compareStation('採用且提前至少 60 秒', station.ahead)
+              : '<p>等待新回報配對</p>') +
+            '<p>用同方向、同車種的連續站點回報，估算剩餘停留與行駛時間。只核對來源狀態切換，未核對實際開關門時間。轉乘建議不延後上車期限。</p>',
+        )
+      : '') +
     clock +
     card(
       '<h3>關西 · 進站區間驗證</h3>' +

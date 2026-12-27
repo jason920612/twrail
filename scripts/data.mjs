@@ -299,11 +299,15 @@ async function update(region, decisionAt, risk) {
 const route = geometry(network)
 // Initialize only the training groups. Live forecasts and their evaluation
 // stay separate from historical experiments, including on version upgrades.
-if (jrWindows.seeded == null || !jrWindows.sections) {
+if (jrWindows.seeded == null || !jrWindows.sections || !jrWindows.stations?.version) {
   const archive = replayJR(network, route, rail, Date.now(), 2)
-  jrWindows.groups = { ...jrWindows.groups, ...archive.groups }
-  jrWindows.sections = archive.sections
-  jrWindows.seeded = Object.values(archive.groups).reduce((n, g) => n + g.n, 0)
+  if (!jrWindows.stations?.version && archive.stations)
+    jrWindows.stations = { ...archive.stations, history: [], pending: {} }
+  if (jrWindows.seeded == null || !jrWindows.sections) {
+    jrWindows.groups = { ...jrWindows.groups, ...archive.groups }
+    jrWindows.sections = archive.sections
+    jrWindows.seeded = Object.values(archive.groups).reduce((n, g) => n + g.n, 0)
+  }
   save('local/jr-windows.json', jrWindows)
 }
 const timingCache = 'local/metro-times.json'

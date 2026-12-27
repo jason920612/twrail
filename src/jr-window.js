@@ -1,3 +1,4 @@
+import { newStationSpans, updateStationSpans, stationStats } from './jr-station.js'
 import { cdf } from './interval-runtime.js'
 import { expressShift } from './jr-service.js'
 import { clockTrial, scoreClock, clockStats, inspectClocks } from './jr-clock.js'
@@ -91,7 +92,10 @@ export function updateWindows(state, snap, trips, route, core, issued) {
     }
     return
   }
-  if (!state.legacy) inspectClocks(state, snap)
+  if (!state.legacy) {
+    inspectClocks(state, snap)
+    updateStationSpans((state.stations ??= newStationSpans()), snap, indexed, route, core, issued)
+  }
   const completed = []
   for (const row of snap.rows) {
     const at = row.at ?? snap.at
@@ -211,6 +215,7 @@ export function windowStats(state) {
   const outside = miss('error')
   return {
     n,
+    stations: stationStats(state.stations),
     clock: clockStats(h, state.clockChecks),
     seeded: state.seeded ?? 0,
     inside,

@@ -26,6 +26,7 @@ export function replayJR(net, route, core, cutoff = Infinity, days = Infinity, l
       if (snap.at <= state.at || snap.at > cutoff || (snap.received ?? snap.at) > cutoff) continue
       for (const row of snap.rows) {
         delete row.window
+        delete row.stationSpan
         row.at ??= snap.at
       }
       observe(model, snap.rows, snap.at, core)

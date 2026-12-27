@@ -1,3 +1,4 @@
+import { applyStationSpan, stationMotion } from './jr-station.js'
 import { motionTimes } from './toei.js'
 import { metroLines } from './metro.js'
 import { japanPath } from './japan.js'
@@ -205,6 +206,7 @@ function rawTrips(data, jp, net, route, core) {
       if (i) clock += duration(list[i - 1], s) + 30
       return [s, Math.round(clock), Math.round(clock) + 30]
     })
+    const stationShift = applyStationSpan(t, calls, route, core)
     const w = t.window
     let windowShift = 0
     if (!t.station && w?.applied && w.from === start && w.to === path[1] && Number.isFinite(t.at)) {
@@ -226,7 +228,17 @@ function rawTrips(data, jp, net, route, core) {
     if (calls.length === 1) calls.unshift([previous, clock - 125, clock - 120])
     const prediction = predictNext(data.model, t, start, path.slice(1, 6))
     const express = path.length > 1 && patternCalls(t, calls, data.snap.patterns, route, core, now)
-    return { ...t, cars: t.cars || 8, calls, observed: t.station, prediction, windowShift, ...express }
+    return {
+      ...t,
+      cars: t.cars || 8,
+      calls,
+      observed: t.station,
+      prediction,
+      windowShift,
+      stationShift,
+      motion: !express ? stationMotion(t, calls, route, core) : undefined,
+      ...express,
+    }
   })
 }
 export function locate(t, now, route, core) {

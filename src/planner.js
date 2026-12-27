@@ -104,7 +104,9 @@ export function plans(trains, from, to, now, route, core, walk = 300, robust = f
           km.push(km[i - 1] + (t.hsr ? 0 : route(t.calls[i - 1][0], t.calls[i][0], t.coast).len / 1000))
         distances.set(t, km)
       }
-      for (const [index, [s, published, dep]] of t.calls.entries()) {
+      for (const [index, [s, published, departure]] of t.calls.entries()) {
+        // An inferred later JR state change cannot extend the boarding deadline.
+        const dep = index > 0 && t.stationShift > 0 ? departure - t.stationShift : departure
         if (passedStop(t, t.calls[index], index)) continue
         const arr = passengerArrival(t, index)
         if (boards.length && (!t.toei || t.calls[index][5] !== 1)) {
