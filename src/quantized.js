@@ -1,5 +1,6 @@
 import { trafficAhead, trafficDelay, trafficSample, useTraffic } from './tra-traffic.js'
 import { learnDrift } from './tra-drift.js'
+import { delayBand, horizonBand, intervalLimits, intervalTrial, learnIntervals } from './tra-intervals.js'
 // Bayes update over seconds. Bin semantics must be explicit: timestamp
 // truncation is known for masked benchmarks, unknown for TDX delay reports.
 export function condition(minute, prior, core, truncateWeight = 500, nonnegative = true) {
@@ -192,6 +193,7 @@ export function updateFilter(filter, trips, snap, core, route) {
   const shadow = {}
   const samples = []
   const outcomes = []
+  const intervals = []
   const traffic = (losses.traffic ??= {
     n: 0,
     raw: 0,
@@ -254,6 +256,15 @@ export function updateFilter(filter, trips, snap, core, route) {
           traffic.worse += Number(candidate > raw)
         }
         const selected = gap(base + (enabledTraffic ? extra : 0), row.delay)
+        // Replay the exact choice saved before the current batch, including
+        // the old traffic gate. Do not train on this batch until it is scored.
+        const horizon = arr - t.calls[old.index][2] - (old.offset || 0)
+        const frozen =
+          (old.method === 'growth' ? trend : selectDelay(prior.center, old.minute, old.method)) +
+          (old.useTraffic ? extra : 0)
+        intervals.push(
+          intervalTrial(prior, frozen, row.delay, (snap.at - old.at) / 1000, horizon, old, core),
+        )
         outcomes.push({
           id: row.id,
           minute: old.minute,
@@ -308,10 +319,12 @@ export function updateFilter(filter, trips, snap, core, route) {
     }
   }
   learnDrift(filter, outcomes, core)
+  const ranges = learnIntervals(filter, intervals)
   filter.outcomes = outcomes
   filter.at = snap.at
   filter.shadow = shadow
   for (const [id, state] of Object.entries(filter.trains)) {
+    state.intervals = ranges[delayBand(state.minute)]
     state.method = state.growth && useGrowth(comparison) ? 'growth' : strategy(losses)
     state.traffic =
       route && samples.length && state.at === snap.at
@@ -322,6 +335,7 @@ export function updateFilter(filter, trips, snap, core, route) {
 }
 export const blankFilter = () => ({ at: 0, trains: {} })
 export function inferCalls(t, state, refs, core, now) {
+  const rangeSamples = []
   const calls = [],
     bounds = []
   let est = state
@@ -329,16 +343,21 @@ export function inferCalls(t, state, refs, core, now) {
     const [s, a, d] = t.calls[i]
     if (i > state.index) est = advance(t, { ...est, index: i - 1 }, i, refs, core)
     const age = Math.max(0, (now - state.at) / 1000)
-    const width = Math.ceil(1.645 * Math.hypot(est.sigma, Math.sqrt(age) * 0.55))
-    const lo = i === state.index ? Math.min(state.low, est.center - width) : est.center - width
-    const hi = i === state.index ? Math.max(state.high, est.center + width) : est.center + width
     const selected =
       (state.useTraffic ? trafficDelay(state, i, s) : 0) +
       (state.method === 'growth'
         ? growingDelay(t, state, i, core)
         : selectDelay(est.center, state.minute, state.method))
-    bounds.push([Math.max(0, Math.min(selected - width, lo)) + a, Math.max(selected + width, hi) + a])
+    const horizon = a - t.calls[state.index][2] - (state.offset || 0)
+    const limits = state.intervals?.[horizonBand(horizon)]
+    rangeSamples.push(limits?.active ? limits.n : 0)
+    let [lo, hi] = intervalLimits(est, selected, age, limits?.active ? limits : null)
+    if (i === state.index) {
+      lo = Math.max(0, Math.min(state.low, lo))
+      hi = Math.max(state.high, hi)
+    }
+    bounds.push([lo + a, hi + a])
     calls.push([s, a + selected, d + selected])
   }
-  return { calls, bounds }
+  return { calls, bounds, rangeSamples }
 }

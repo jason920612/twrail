@@ -1046,6 +1046,9 @@ function telemetry() {
         '</p>'
       : '') +
     (!w && v.t.bounds ? '<p>推估範圍 ' + v.t.bounds[v.i + 1].map(hh).join(' – ') + '</p>' : '') +
+    (!w && v.t.quantized?.rangeSamples?.[v.i + 1]
+      ? '<small>依 ' + v.t.quantized.rangeSamples[v.i + 1] + ' 筆相近誤點與行程時距回報調整範圍</small>'
+      : '') +
     (w
       ? '<small>載客 ' +
         w.cars[selected].people +
@@ -2072,6 +2075,24 @@ function intervalCard() {
   const m = data.intervalScore
   if (jp || w || !m?.latest) return ''
   const s = m.sync
+  const r = m.ranges
+  const ranges = r?.base.n
+    ? card(
+        '<h3>台鐵 · 到站範圍校正</h3>' +
+          group('可比較的後續回報', r.base.n + ' 筆') +
+          '<small>原範圍 → 實際採用範圍</small>' +
+          group('與回報區間不重疊', r.base.miss + ' → ' + r.applied.miss + ' 筆') +
+          group(
+            '平均範圍寬度',
+            Math.round(r.base.width / r.base.n) + ' → ' + Math.round(r.applied.width / r.applied.n) + ' 秒',
+          ) +
+          group(
+            '平均區間評分',
+            (r.base.score / r.base.n).toFixed(1) + ' → ' + (r.applied.score / r.applied.n).toFixed(1),
+          ) +
+          '<p>依誤點和站間時距分組，分開估計提早與延後幅度。評分越低越好，每多 1 秒區間外偏差加 10 分，每多 1 秒寬度加 1 分。區間重疊無法證明到站誤差在 15 秒內。</p>',
+      )
+    : ''
   const average = (x) => (x / s.n).toFixed(1) + ' 秒'
   const comparison = s?.n
     ? card(
@@ -2087,6 +2108,7 @@ function intervalCard() {
   const avg = (x) => (x / m.n).toFixed(1) + ' 秒'
   return (
     comparison +
+    ranges +
     card(
       '<h3>台鐵 · 分鐘資料推算</h3>' +
         group('本批採用 / 收到', m.latest.accepted + ' / ' + m.latest.received + ' 筆') +

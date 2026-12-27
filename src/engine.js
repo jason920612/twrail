@@ -135,12 +135,13 @@ function rawTrips(data, jp, net, route, core) {
           : t.calls[state.index]?.[0] === state.station) &&
         (!live?.station || (live.station === state.station && live.delay === state.minute))
       ) {
-        const { calls, bounds } = inferCalls(t, state, refs, core, data.when)
+        const { calls, bounds, rangeSamples } = inferCalls(t, state, refs, core, data.when)
         return {
           ...t,
           calls,
           bounds,
           quantized: {
+            rangeSamples,
             n: state.count,
             minute: state.minute,
             station: state.station,

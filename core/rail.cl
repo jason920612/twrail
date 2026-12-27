@@ -275,3 +275,13 @@ fn batchSpan implements BatchSpan {
     let span [count,cadence,total] = (count*cadence*2+total)/(total*2);
     return [span] = span<1 ? 1 : (span>60 ? 60 : span);
 }
+
+// Trade interval width against the minimum gap to a minute observation.
+// A one-second miss costs ten seconds of width (nominal 80% interval).
+intent RangeScore<i64>(width:0..1000000, gap:0..1000000) -> 0..11000000 {
+    uses [];
+    ensures result == width+10*gap;
+}
+fn rangeScore implements RangeScore {
+    return [width,gap] = width+10*gap;
+}
