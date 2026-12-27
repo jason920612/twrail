@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { allowed, record } from './risk.js'
 import {
+  historyGroup,
   projectedRisk,
   seedBands,
   dailyBands,
@@ -171,4 +172,51 @@ test('A high-risk group can veto extra downloads only after independent batches,
   assert.equal(decide().reason, 'cohort')
   live.updated = 900
   assert.equal(decide().due, false)
+})
+
+test('TRA residuals use only available reports and start learning after the whole batch', () => {
+  const state = { at: now, minute: 3 }
+  assert.equal(historyGroup(state), 'single')
+  assert.equal(historyGroup(state, state), 'single')
+  assert.equal(historyGroup(state, { at: now - 5400000, minute: 3 }), 'single')
+  assert.equal(historyGroup(state, { at: now - 60000, minute: 3 }), 'steady')
+  assert.equal(historyGroup(state, { at: now - 60000, minute: 2 }), 'changed')
+  assert.equal(core.driftResidual(10000, 20), 250)
+  assert.equal(core.driftResidual(-1000000, 100), -2500)
+  assert.equal(core.driftResidual(1000000, 100), 2500)
+  const { filter } = fixture()
+  const samples = rows.map((x, i) => ({ ...x, group: 'steady', eligible: i > 0 }))
+  learnDrift(filter, samples, core)
+  const trial = filter.drift.historyCheck
+  assert.equal(filter.drift.history.steady.n, 39)
+  assert.equal(trial.batches, 1)
+  assert.deepEqual(trial.original, trial.adjusted)
+  assert.deepEqual(Object.keys(dailyBands(filter.drift)), ['all', 'onTime', 'minor', 'late'])
+})
+test('TRA history correction needs both comparisons and backs off when live detections fall', () => {
+  const { filter, decide } = fixture()
+  filter.drift.history = { single: { n: 80, residual: -20 } }
+  const history = {
+    n: 120,
+    batches: 3,
+    miss: 50,
+    original: { loss: 30, flags: 55, detected: 42 },
+    adjusted: { loss: 28, flags: 56, detected: 44 },
+  }
+  filter.drift.historyCheck = structuredClone(history)
+  const before = decide()
+  const vote = before.fleet.perTrain.T0
+  assert.ok(vote.corrected < vote.base)
+  assert.equal(vote.risk, vote.base)
+  const next = record({}, { at: now, rows: [{ id: 'T0', delay: 2 }] }, before, undefined, [
+    { id: 'T0', miss: 1 },
+  ])
+  assert.equal(next.liveComparison.history.adjusted.loss, (vote.corrected - 1) ** 2)
+  const live = () => decide({ liveComparison: { history } }).fleet
+  assert.equal(live().perTrain.T0.risk, vote.corrected)
+  history.adjusted.detected = 41
+  assert.equal(live().perTrain.T0.risk, vote.base)
+  history.adjusted.detected = 44
+  filter.drift.historyCheck.batches = 2
+  assert.equal(live().useHistory, false)
 })

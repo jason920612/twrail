@@ -2139,13 +2139,15 @@ function riskCard() {
         ) +
         group('避免 / 新增超差', x.avoided + ' / ' + x.created + ' 筆')
       : ''
-  const compare = (title, x) =>
+  const compare = (title, x, label = '原模型 → 混合模型') =>
     x?.n
       ? '<small>' +
         title +
         ' · ' +
         x.n +
-        ' 筆 · 原模型 → 混合模型</small>' +
+        ' 筆 · ' +
+        label +
+        '</small>' +
         group(
           '機率均方誤差',
           (x.original.loss / x.n).toFixed(4) + ' → ' + (x.adjusted.loss / x.n).toFixed(4),
@@ -2192,6 +2194,9 @@ function riskCard() {
           group('逐班風險模型', fleet.useAdjusted ? '混合時間尺度' : '原模型') +
           compare('今日逐批回放', fleet.check) +
           compare('請求前鎖定', r.liveComparison) +
+          group('前兩次誤點回報校正', fleet.useHistory ? '已採用' : '背景比較中') +
+          compare('今日逐批回放', fleet.historyCheck, '基準 → 回報校正') +
+          compare('請求前鎖定', r.liveComparison?.history, '基準 → 回報校正') +
           (fleet.evidence
             ? '<h4>高風險班次 · 同步效益</h4>' +
               benefit('歷史推算', fleet.evidence.replay) +
@@ -2378,10 +2383,7 @@ function jrCard() {
               (c.recheck?.n ?? 0) +
               ' 筆</summary>' +
               (s.rechecks
-                ? group(
-                    '累計未配對 / 仍在等待',
-                    s.rechecks.unmatched + ' / ' + s.rechecks.pending + ' 筆',
-                  )
+                ? group('累計未配對 / 仍在等待', s.rechecks.unmatched + ' / ' + s.rechecks.pending + ' 筆')
                 : '') +
               (c.recheck
                 ? group('收件時預估已過 / 採用修正', c.recheck.expired + ' / ' + c.recheck.used + ' 筆')

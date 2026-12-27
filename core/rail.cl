@@ -392,3 +392,13 @@ fn passageExtension implements PassageExtension {
     let edge [lower,upper] = lower<upper ? lower : upper;
     return [edge,baseline] = edge<=baseline ? 0 : (edge-baseline>120000 ? 120000 : edge-baseline);
 }
+
+// Shrink each history group's residual toward zero with 20 neutral samples.
+intent DriftResidual<i64>(residual:-1000000000..1000000000, samples:0..100000) -> -2500..2500 {
+    uses [];
+    ensures result == (residual/(samples+20)<-2500 ? -2500 : (residual/(samples+20)>2500 ? 2500 : residual/(samples+20)));
+}
+fn driftResidual implements DriftResidual {
+    let correction [residual,samples] = residual/(samples+20);
+    return [correction] = correction<-2500 ? -2500 : (correction>2500 ? 2500 : correction);
+}

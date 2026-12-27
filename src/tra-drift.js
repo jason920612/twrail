@@ -105,15 +105,33 @@ function addPair(check, original, adjusted, selected, miss) {
   score(check.adjusted, adjusted, miss)
   score(check.selected, selected, miss)
 }
+export function historyGroup(state, previous) {
+  const elapsed = state.at - previous?.at
+  if (!(elapsed > 0 && elapsed < 5400000)) return 'single'
+  return state.minute === previous.minute ? 'steady' : 'changed'
+}
+// Taper the correction to zero at both endpoints. With the Codelang
+// quarter-scale bound this remains monotone in the base probability.
+function corrected(m, group, p, core) {
+  const bin = m.history?.[group]
+  if (!bin?.n || bin.n > 100000) return p
+  const delta = core.driftResidual(Math.round(bin.residual * 10000), bin.n) / 10000
+  return p + 4 * p * (1 - p) * delta
+}
 // Only probabilities captured before the actual network call enter this
 // running comparison. Offline recalibration cannot rewrite earlier votes.
 export function liveComparison(previous, fleet, outcomes) {
   const result = previous ? structuredClone(previous) : comparison()
   const start = result.n
+  const history = (result.history ??= comparison())
+  const previousN = history.n
   for (const { id, miss } of outcomes) {
     const vote = fleet?.perTrain?.[id]
-    if (vote?.comparable) addPair(result, vote.specific, vote.adjusted, vote.risk, miss)
+    if (!vote?.comparable) continue
+    addPair(result, vote.specific, vote.adjusted, vote.risk, miss)
+    if (Number.isFinite(vote.corrected)) addPair(history, vote.base, vote.corrected, vote.risk, miss)
   }
+  if (history.n > previousN) history.batches++
   if (result.n > start) result.batches++
   return result
 }
@@ -132,15 +150,31 @@ export function learnDrift(filter, samples, core) {
   const before = driftSummary(m)
   const check = (m.check ??= comparison())
   const initial = check.n
+  const history = (m.history ??= {})
+  const trial = (m.historyCheck ??= comparison())
+  const start = trial.n
+  const residuals = []
   // All rows from this download use the same previous model.
-  for (const { minute, age, miss, decisionAge = age, eligible = true } of samples) {
+  for (const { minute, age, miss, group, decisionAge = age, eligible = true } of samples) {
     const risk = projectedRisk(m, minute, age, core)
     m.pooled += (risk.pooled - miss) ** 2
     m.specific += (risk.specific - miss) ** 2
     if (eligible && before?.validated && risk.n >= 30 && decisionAge >= 5 && decisionAge < 90) {
       const vote = decisionAge === age ? risk : projectedRisk(m, minute, decisionAge, core)
-      addPair(check, vote.specific, vote.adjusted, before.useAdjusted ? vote.adjusted : vote.specific, miss)
+      const base = before.useAdjusted ? vote.adjusted : vote.specific
+      addPair(check, vote.specific, vote.adjusted, base, miss)
+      if (group) {
+        const candidate = corrected(m, group, base, core)
+        addPair(trial, base, candidate, base, miss)
+        residuals.push({ group, residual: miss - base })
+      }
     }
+  }
+  if (trial.n > start) trial.batches++
+  for (const { group, residual } of residuals) {
+    const bin = (history[group] ??= { n: 0, residual: 0 })
+    bin.n++
+    bin.residual += residual
   }
   if (check.n > initial) check.batches++
   for (const { minute, age, miss } of samples) {
@@ -173,6 +207,7 @@ export function driftSummary(model) {
     specific: specific / all.n,
     check,
     useAdjusted,
+    historyCheck: model.historyCheck,
     validated: all.n >= 100 && batches >= 3 && specific < pooled,
   }
 }
@@ -187,6 +222,10 @@ export function fleetDecision(base, filter, trips, now, core) {
   const summary = driftSummary(filter.drift)
   if (summary?.useAdjusted && enough(base.liveComparison) && !improves(base.liveComparison))
     summary.useAdjusted = false
+  const live = base.liveComparison?.history
+  if (summary)
+    summary.useHistory =
+      enough(summary.historyCheck) && improves(summary.historyCheck) && enough(live) && improves(live)
   const perTrain = {}
   let high = 0,
     active = 0
@@ -200,11 +239,15 @@ export function fleetDecision(base, filter, trips, now, core) {
     if (!recent || !summary?.validated) continue
     const { specific, adjusted, n } = projectedRisk(filter.drift, state.minute, age, core)
     if (n < 30) continue
-    const probability = summary.useAdjusted ? adjusted : specific
+    const baseline = summary.useAdjusted ? adjusted : specific
+    const candidate = corrected(filter.drift, historyGroup(state, filter.shadow?.[trip.id]), baseline, core)
+    const probability = summary.useHistory ? candidate : baseline
     perTrain[trip.id] = {
       comparable: state.at === filter.at && age >= 5,
       specific,
       adjusted,
+      base: baseline,
+      corrected: candidate,
       risk: probability,
       age: Math.round(age),
       n,
