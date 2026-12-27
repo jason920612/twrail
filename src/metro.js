@@ -1,3 +1,5 @@
+import { residualKey, shiftedRuntime, updateShift } from './metro-shift.js'
+
 // Station feed contains no run ID. Identities below are local correlations,
 // never presented as official train numbers. Keep these out of arrival audits.
 export const services = {
@@ -43,7 +45,12 @@ export function metroTiming(route, from, to) {
 function section(state, from, to, route, core) {
   const key = from + '-' + to
   const model = state.learned[key]
-  const base = metroTiming(route, from, to)?.total ?? Math.round(54 + route(from, to).len / 16)
+  const timing = metroTiming(route, from, to)
+  if (timing?.terminal) {
+    const adjusted = shiftedRuntime(state.originShifts, residualKey(from, to, timing), core)
+    if (adjusted != null) return adjusted
+  }
+  const base = timing?.total ?? Math.round(54 + route(from, to).len / 16)
   return core.forecast(Math.min(600, base), model?.value || 0, Math.min(model?.n || 0, 100), 0)
 }
 export function ingestMetro(state, rows, now, network, route, core) {
@@ -80,6 +87,10 @@ export function ingestMetro(state, rows, now, network, route, core) {
       const id = run.path[0] + '-' + run.path[1]
       const m = (state.learned[id] ??= { value: run.eta, n: 0, errors: [] })
       if (matches.length === 1) {
+        const [from, to] = run.path
+        const timing = metroTiming(route, from, to)
+        if (timing?.terminal)
+          updateShift((state.originShifts ??= {}), residualKey(from, to, timing), elapsed)
         m.errors = [...m.errors, Math.round(err)].slice(-40)
         if (m.candidate != null && Math.abs(m.candidate - elapsed) < Math.abs(m.value - elapsed))
           m.value = m.candidate

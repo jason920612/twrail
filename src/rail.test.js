@@ -1128,11 +1128,23 @@ test('Minute batches hide both clocks and preserve forecasts across restarts', (
   const path = () => ({ len: 1056 })
   const rows = [...a, ...b]
   const masked = batchInputs(rows, core)
-  assert.equal(batchInputs(a.map((r) => ({ ...r, at: 615 })), core)[0].stop, 60)
-  const edge = receiptForecasts([
-    { ...masked[0], minute: 10, start: 0, stop: 60 },
-    { ...masked[10], minute: 11, start: 59, stop: 60 },
-  ], path, core, {}, true)
+  assert.equal(
+    batchInputs(
+      a.map((r) => ({ ...r, at: 615 })),
+      core,
+    )[0].stop,
+    60,
+  )
+  const edge = receiptForecasts(
+    [
+      { ...masked[0], minute: 10, start: 0, stop: 60 },
+      { ...masked[10], minute: 11, start: 59, stop: 60 },
+    ],
+    path,
+    core,
+    {},
+    true,
+  )
   assert.equal(edge.get(10).current, 719)
   assert.equal(masked[0].start, 48)
   assert.equal(masked[4].stop, 19)
@@ -1149,6 +1161,8 @@ test('Minute batches hide both clocks and preserve forecasts across restarts', (
   const frozen = restored.batch.pending[0][1][0].corrected.center
   forwardBatch(restored, b, 792, path, core)
   assert.equal(forwardStats(restored).batch.n, 10)
+  assert.equal(forwardStats(restored).batch.comparison.n, 10)
+  assert.deepEqual(restored.batch.comparison.map(([x])=>x),restored.batch.history.map(([,x])=>x))
   assert.equal(restored.batch.history[0][1], Math.abs(b[0].at - Math.round(frozen)))
   assert.equal(batchStudy(rows, path, core).current.length, 0)
   const warm = [
@@ -1159,4 +1173,32 @@ test('Minute batches hide both clocks and preserve forecasts across restarts', (
   const holdout = batchStudy([...warm, ...rows], path, core)
   assert.equal(holdout.current.length, 10)
   assert.deepEqual(holdout, batchStudy([...warm, ...a.reverse(), ...b.reverse()], path, core))
+})
+
+import { residualKey, shiftedRuntime, updateShift } from './metro-shift.js'
+test('Metro shifts pool origins separately and only change the first leg on the map', () => {
+  const metro = blankMetro()
+  const when = Date.parse('2026-12-27T14:00:00+08:00')
+  const row = { Station: '淡水站', Destination: '象山站', UpdateTime: '20261227140000' }
+  const key = residualKey('MR28', 'MR27', metroTiming(route, 'MR28', 'MR27'))
+  const next = residualKey('MR27', 'MR26', metroTiming(route, 'MR27', 'MR26'))
+  const history = (metro.originShifts = {})
+  updateShift(history, key, 4)
+  assert.equal(shiftedRuntime(history, key, core), undefined)
+  for (const elapsed of [145, 145, 145, 145, 222]) updateShift(history, key, elapsed)
+  assert.equal(shiftedRuntime(history, key, core), 145)
+  assert.equal(shiftedRuntime(history, next, core), undefined)
+  ingestMetro(metro, [row], when, net, route, core)
+  const [a, b, c] = metroTrips(metro, when, route, core)[0].calls
+  assert.equal(b[1] - a[1], 145)
+  assert.equal(c[1] - b[1], next.base)
+  ingestMetro(
+    metro,
+    [{ ...row, Station: '紅樹林站', UpdateTime: '20261227140224' }],
+    when + 144000,
+    net,
+    route,
+    core,
+  )
+  assert.equal(history.terminal.at(-1), -31)
 })

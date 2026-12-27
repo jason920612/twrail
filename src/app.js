@@ -1935,6 +1935,7 @@ function metroCard() {
   const f = m.forward
   const sample = b?.batch
   const live = f?.batch
+  const paired = live?.comparison
   const batches = sample?.n
     ? card(
         '<h3>北捷 · 分鐘與批次推算</h3>' +
@@ -1945,13 +1946,21 @@ function metroCard() {
           group('當前回報 · 加入批次', metric(sample.current, sample.n)) +
           group('下一筆 · 原模型', metric(sample.plain, sample.n)) +
           group('下一筆 · 加入批次', metric(sample.corrected, sample.n)) +
-          group('下一筆誤差 P95', sample.plain.p95 + ' → ' + sample.corrected.p95 + ' 秒') +
-          '<p>只用回報分鐘、批次順序與筆數，依約 31 秒的抓取週期推算。兩組共用站間模型，都看不到來源與收件秒數。核對的是更新時間，並非實際到站。</p>' +
-          (live?.n
-            ? group('即時鎖定 · 提前至少 30 秒', live.n + ' 筆') +
-              group('下一筆 · 原模型', metric(live.plain, live.n)) +
-              group('下一筆 · 加入批次', metric(live.corrected, live.n))
-            : '<small>等待新預測配對</small>'),
+          (sample.adaptive ? group('下一筆 · 分站校正', metric(sample.adaptive, sample.n)) : '') +
+          group(
+            '下一筆誤差 P95',
+            sample.plain.p95 + ' → ' + (sample.adaptive ?? sample.corrected).p95 + ' 秒',
+          ) +
+          '<p>用分鐘、批次順序與筆數推估秒數，再依起站與一般站分開學習站間偏差。各組都看不到來源與收件秒數。核對的是更新時間，並非實際到站。</p>' +
+          (paired?.n
+            ? group('即時鎖定 · 提前至少 30 秒', paired.n + ' 筆') +
+              group('下一筆 · 加入批次', metric(paired.plain, paired.n)) +
+              group('下一筆 · 分站校正', metric(paired.corrected, paired.n))
+            : live?.n
+              ? group('即時鎖定 · 提前至少 30 秒', live.n + ' 筆') +
+                group('下一筆 · 原模型', metric(live.plain, live.n)) +
+                group('下一筆 · 加入批次', metric(live.corrected, live.n))
+              : '<small>等待新預測配對</small>'),
       )
     : ''
   const forward = f

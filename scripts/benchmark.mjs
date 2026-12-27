@@ -1,3 +1,4 @@
+import { compareMetro } from './metro-benchmark.mjs'
 import { compareToei } from './toei-benchmark.mjs'
 import { compareJR } from './jr-benchmark.mjs'
 import { batchStudy, receiptStudy } from '../src/receipt-study.js'
@@ -187,6 +188,7 @@ console.log(
       tokyo: compareToei(route, core, report),
       jrWindows: compareJR(net, route, core),
       terminalComparison: { fixedDwell: compareTerminals(oldRoute), pooled: compareTerminals(route) },
+      metroRuntime: compareMetro(updates, route, core, report),
       minuteBatches: Object.fromEntries(
         Object.entries(batchStudy(updates, route, core)).map(([k, v]) => [k, report(v)]),
       ),

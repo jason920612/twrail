@@ -1,4 +1,5 @@
 import { metroTiming } from './metro.js'
+import { residualKey, shiftedRuntime, updateShift } from './metro-shift.js'
 import { condition } from './quantized.js'
 import {
   runtimeModel,
@@ -78,6 +79,7 @@ export function receiptForecasts(masked, route, core, state = {}, batchOnly = fa
         Math.abs((r.minute - p.minute) * 60 - p.base) <= 85,
     )
     const prev = matches.length === 1 ? matches[0] : null
+    const independent = batchOnly ? inferBatch(r, null, core) : null
     const corrected = batchOnly
       ? inferBatch(r, prev?.corrected, core)
       : inferReceipt(lag, r.minute, r.received, prev?.corrected, core)
@@ -90,12 +92,16 @@ export function receiptForecasts(masked, route, core, state = {}, batchOnly = fa
         options.filter((p) => p !== prev),
       )
       out.set(r.id, {
+        origin: prev.origin,
+        adaptive: prev.adaptive,
         issued: prev.issued,
         plain: Math.round(prev.plain.center),
         corrected: Math.round(prev.corrected.center),
         current: corrected.center,
         baseline: plain.center,
       })
+      if (batchOnly && prev.residual)
+        updateShift((state.shifts ??= {}), prev.residual, independent.center - prev.start)
       if (prev.travel) learnTerminal(terminals, prev.section, prev.travel, prev.departure, r.minute)
       else learnRuntime(sections.get(prev.section), prev.departure, r.minute)
     }
@@ -108,13 +114,24 @@ export function receiptForecasts(masked, route, core, state = {}, batchOnly = fa
     const predict = (dep) =>
       travel ? terminalRuntime(terminals, section, travel, dep) : predictRuntime(grid, dep)
     const dest = key(r, r.next)
+    const residual = batchOnly ? residualKey(r.station, r.next, timing) : undefined
+    const seconds = shiftedRuntime(state.shifts, residual, core)
+    const forecast = predict(corrected)
     pending.set(dest, [
       ...(pending.get(dest) || []).filter((p) => r.received - p.issued <= 420),
       {
         minute: r.minute,
         issued: r.received,
         plain: predict(plain),
-        corrected: predict(corrected),
+        corrected: forecast,
+        ...(batchOnly
+          ? {
+              origin: r.id,
+              residual,
+              start: independent.center,
+              adaptive: Math.round(seconds == null ? forecast.center : corrected.center + seconds),
+            }
+          : {}),
         travel,
         base,
         section,
@@ -182,12 +199,13 @@ export function batchStudy(rows, route, core) {
   const masked = batchInputs(rows, core)
   const predictions = receiptForecasts(masked, route, core, {}, true)
   const cutoff = Math.floor((((masked.at(-1)?.received || 0) / cadence) * 2) / 3) * cadence
-  const errors = { midpoint: [], baseline: [], current: [], plain: [], corrected: [] }
+  const errors = { midpoint: [], baseline: [], current: [], plain: [], corrected: [], adaptive: [] }
   for (const [id, p] of predictions) {
     if (p.issued <= cutoff) continue
     const at = rows[id].at
     errors.midpoint.push(Math.abs((at % 60) - 30))
-    for (const k of ['baseline', 'current', 'plain', 'corrected']) errors[k].push(Math.abs(at - p[k]))
+    for (const k of ['baseline', 'current', 'plain', 'corrected', 'adaptive'])
+      errors[k].push(Math.abs(at - p[k]))
   }
   return errors
 }
@@ -222,8 +240,13 @@ export function forwardBatch(state, raw, received, route, core) {
   // Wall time is available only to the scorer, never to the batch model.
   for (const [id, p] of predictions) {
     const at = rows[id].at
-    if (at - live.issued[p.issued] >= 30)
+    if (at - live.issued[p.issued] >= 30) {
       live.history.push([Math.abs(at - p.plain), Math.abs(at - p.corrected)])
+      if (Number.isFinite(p.adaptive)) {
+        const pairs = (live.comparison ??= [])
+        pairs.push([Math.abs(at - p.corrected), Math.abs(at - p.adaptive)])
+      }
+    }
   }
   live.issued[tick] = received
   for (const time of Object.keys(live.issued)) if (tick - Number(time) > 420) delete live.issued[time]
@@ -231,6 +254,7 @@ export function forwardBatch(state, raw, received, route, core) {
     .map(([k, items]) => [k, items.filter((p) => tick - p.issued <= 420)])
     .filter(([, items]) => items.length)
   live.history = live.history.slice(-5000)
+  if (live.comparison) live.comparison = live.comparison.slice(-5000)
   state.pending = state.pending
     .map(([k, items]) => [k, items.filter((p) => received - p.issued <= 420)])
     .filter(([, items]) => items.length)
@@ -254,6 +278,7 @@ export function forwardStats(state) {
   return {
     n,
     batch: state.batch ? forwardStats(state.batch) : undefined,
+    comparison: state.comparison ? forwardStats({ history: state.comparison }) : undefined,
     pending: state.pending?.reduce((s, [, xs]) => s + xs.length, 0) || 0,
     plain: score(0),
     corrected: score(1),
