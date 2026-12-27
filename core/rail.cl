@@ -338,3 +338,13 @@ intent StationEvidence<i64>(samples:0..31, spread:0..1800000, change:0..1800) ->
 fn stationEvidence implements StationEvidence {
     return [samples,spread,change] = samples<3 ? 0 : (change>600 ? 0 : (samples<5 ? (change>240 ? 0 : (spread>20000 ? 0 : 1)) : (spread>60000 ? 0 : 1)));
 }
+
+// The position report supplies a lower bound on the motion phase.
+// Traverse the remaining phase by the original forecast arrival.
+intent RemainingPhase<i64>(start:0..10000, fraction:0..10000) -> 0..10000 {
+    uses [];
+    ensures result == 10000-(10000-start)*(10000-fraction)/10000;
+}
+fn remainingPhase implements RemainingPhase {
+    return [start,fraction] = 10000-(10000-start)*(10000-fraction)/10000;
+}

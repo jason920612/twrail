@@ -130,7 +130,7 @@ function rawTrips(data, jp, net, route, core) {
       const state = data.delayState?.[t.id]
       if (
         state &&
-        data.when >= state.at &&
+        data.when >= (state.available ?? state.at) &&
         data.when - state.at < 5400000 &&
         (state.offset
           ? t.calls[state.index + 1]?.[1] > t.calls[state.index]?.[2] + state.offset
@@ -144,6 +144,12 @@ function rawTrips(data, jp, net, route, core) {
           bounds,
           quantized: {
             firstAvailable: state.index + Number(!!state.offset),
+            anchor: {
+              index: state.index,
+              at: localTime(state.at, false),
+              available: localTime(state.available ?? state.at, false),
+              phase: state.phase,
+            },
             method: state.method,
             methodSamples: state.methodSamples,
             rangeSamples,
@@ -245,12 +251,31 @@ function rawTrips(data, jp, net, route, core) {
 }
 export function locate(t, now, route, core) {
   const c = t.motion || t.calls
-  if (now < c[0][1] || now > c.at(-1)[2]) return
-  let i = 0
+  // Do not draw a train behind its last reported stop or passing point.
+  // This is a one-sided constraint, never a measured arrival or departure.
+  const hint = t.quantized?.anchor
+  const anchor = hint && now >= Math.max(hint.at, hint.available) ? hint : null
+  if ((!anchor && now < c[0][1]) || now > c.at(-1)[2]) return
+  let i = anchor ? Math.min(anchor.index, c.length - 2) : 0
   while (i < c.length - 2 && now >= c[i + 1][1]) i++
   const [a, , dep] = c[i],
     [b, arr] = c[i + 1],
     path = route(a, b, t.coast)
+  if (anchor && anchor.index === c.length - 1 && now < arr)
+    return { ...pose(t, route, i, path.len, 0), anchored: true }
+  if (anchor && i === anchor.index) {
+    if (!anchor.phase && now < c[i][1]) return { ...pose(t, route, i, 0, 0), anchored: true }
+    const left = arr - anchor.at
+    if (anchor.phase && left > 0 && now < arr && anchor.phase * (arr - dep) > (anchor.at - dep) * 10000) {
+      const fraction = Math.min(10000, Math.floor((10000 * (now - anchor.at)) / left))
+      const phase = core.remainingPhase(anchor.phase, fraction)
+      const speed =
+        (((path.len * (1 - anchor.phase / 10000)) / left) *
+          Math.min(1, phase / 1500, (10000 - phase) / 1500)) /
+        0.85
+      return { ...pose(t, route, i, (path.len * core.motion(phase)) / 10000, speed), anchored: true }
+    }
+  }
   const dur = clamp(arr - dep, 1, 90000),
     elapsed = clamp(now - dep, 0, dur)
 

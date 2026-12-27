@@ -92,7 +92,7 @@ export function reportPoint(t, station, route, core) {
       else hi = mid
     }
     const offset = Math.max(1, Math.min(end - start - 1, Math.round(((end - start) * lo) / 10000)))
-    point = { index: i, offset, arr: start + offset, dep: start + offset }
+    point = { index: i, phase: lo, offset, arr: start + offset, dep: start + offset }
   }
   return point
 }
@@ -363,6 +363,8 @@ export function updateFilter(filter, trips, snap, core, route) {
       elapsed,
       index,
       offset,
+      phase: point.phase,
+      available: Math.max(snap.at, snap.received ?? snap.at),
       station: s,
       minute: row.delay,
       at: snap.at,

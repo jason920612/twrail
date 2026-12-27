@@ -1134,6 +1134,9 @@ function telemetry() {
         hh(localTime(locked[1], jp)) +
         '</p>'
       : '') +
+    (!w && v.anchored
+      ? '<small>位置依 ' + name(v.t.quantized.station) + ' 的站點回報校正 · 非實測到站時間</small>'
+      : '') +
     (cutIndex >= 0
       ? '<p>' +
         name(v.t.calls[cutIndex][0]) +
