@@ -64,6 +64,7 @@ export function compareToei(route, core, report) {
   }
   return {
     snapshots: accepted,
+    transfers: reportToei(audit).transfers,
     tramAtNewIssue: reportToei(audit).tram,
     tramAtOriginalIssue: {
       original: report(paired.map((x) => x[0])),

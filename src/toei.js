@@ -1,3 +1,5 @@
+import { observeTransfers, transferProfile, transferReport } from './toei-connections.js'
+
 // Time is expressed in local service seconds, including negative values for
 // trains which began the previous day. Stop sequence, not station name, is
 // the key on the Oedo loop, which calls at Tochomae twice.
@@ -56,6 +58,9 @@ export function updateTrip(t, snap, midnight, learner, core) {
     realtime: !!row,
   }
   if (row?.at) {
+    result.reportSequence = row.seq
+    result.sourceSecond = sec(snap.at)
+    result.transferProfile = learner?.transferProfile?.[t.number]
     result.measured = row.at
     result.atSequence = row.stopped ? row.seq : undefined
     if (t.number === 6 && row.stopped && row.at <= snap.at && snap.at - row.at <= 60) {
@@ -185,6 +190,7 @@ function alignPass(t, values, offsets, route, core) {
 export function scoreToei(audit, trips, snap, midnight, core, issued, route) {
   if (!snap || snap.at <= audit.at) return
   const { pending, bias, history } = audit
+  const profiles = audit.transferProfile || {}
   for (const t of trips) {
     const trip = t.day + '/' + t.id.replace('⁻', ''),
       row = snap.trips[trip]
@@ -216,6 +222,7 @@ export function scoreToei(audit, trips, snap, midnight, core, issued, route) {
       }
     }
     const motion = route ? motionTimes(t, route, core) : null
+    observeTransfers(audit, t, row, events, motion, midnight, issued, profiles[t.number])
     const previous =
       route && t.tramFloor ? motionTimes({ ...t, tramFloor: undefined }, route, core) : motion
     for (const [i, [station, a, , seq]] of t.calls.entries()) {
@@ -286,6 +293,9 @@ export function scoreToei(audit, trips, snap, midnight, core, issued, route) {
   }
   for (const [id, f] of Object.entries(pending)) if (issued - f.eta > 7200) delete pending[id]
   audit.history = history.slice(-10000)
+  for (const [key, p] of Object.entries(audit.transferPending || {}))
+    if (issued - p.expected > 3600) delete audit.transferPending[key]
+  audit.transferProfile = transferProfile(audit.transferSamples)
   if (audit.tram) audit.tram = audit.tram.slice(-5000)
   for (const [key, last] of Object.entries(audit.lastTram || {}))
     if (issued - last.at > 7200) delete audit.lastTram[key]
@@ -303,6 +313,7 @@ export function reportToei(audit) {
   })
   return {
     n,
+    transfers: transferReport(audit.transferSamples),
     tram: samples.length
       ? {
           n: samples.length,

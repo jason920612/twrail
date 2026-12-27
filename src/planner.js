@@ -25,13 +25,30 @@ function priceFor(t, a, b, route, km) {
   if (t.metro) return Math.min(65, Math.max(20, Math.ceil(km / 3) * 5 + 10))
   return Math.max(15, Math.round(km * (t.kind.startsWith('區') ? 1.72 : 2.8)))
 }
+// Never promise a later boarding time. For an upcoming stop, allow
+// additional time when a live motion estimate trails the published ETA.
+export function passengerArrival(t, index) {
+  const call = t.calls[index]
+  const projected = t.motion?.[index]?.[1]
+  return t.toei && call[3] > t.reportSequence && Number.isFinite(projected)
+    ? Math.max(call[1], projected)
+    : call[1]
+}
+export function passedStop(t, call) {
+  return t.toei && call[3] < t.reportSequence
+}
 // These are scheduling buffers, not calibrated on-time probabilities.
 export function timingBuffer(train, index, early = false) {
   const bounds = train?.bounds?.[index]
   const arrival = train?.calls?.[index]?.[1]
   const buffers = early && train?.departureMargins ? train.departureMargins : train?.margins
   const value = bounds ? (early ? arrival - bounds[0] : bounds[1] - arrival) : buffers?.[index]
-  return Number.isFinite(value) ? Math.min(3600, Math.max(0, Math.ceil(value))) : 90
+  const base = Number.isFinite(value) ? Math.min(3600, Math.max(0, Math.ceil(value))) : 90
+  const call = train?.calls?.[index]
+  if (!call || !train.toei || !(call[3] > train.reportSequence) || !train.transferProfile) return base
+  const lead = (early ? call[2] : passengerArrival(train, index)) - train.sourceSecond
+  if (!(lead > 0 && lead <= 300)) return base
+  return Math.min(3600, Math.max(base, train.transferProfile[early ? 'early' : 'late'] || 0))
 }
 export function connection(core, gap, walk, late, early) {
   const slack = Math.floor(gap) - walk
@@ -70,7 +87,7 @@ export function plans(trains, from, to, now, route, core, walk = 300, robust = f
   for (let round = 0; round < 3; round++) {
     const next = new Map()
     for (const t of trains) {
-      if (t.calls.at(-1)[1] < now) continue
+      if (passengerArrival(t, t.calls.length - 1) < now) continue
       const info = route.notices?.forTrain(t)
       if (info?.cancelled) continue
       const boards = []
@@ -81,7 +98,9 @@ export function plans(trains, from, to, now, route, core, walk = 300, robust = f
           km.push(km[i - 1] + (t.hsr ? 0 : route(t.calls[i - 1][0], t.calls[i][0], t.coast).len / 1000))
         distances.set(t, km)
       }
-      for (const [index, [s, arr, dep]] of t.calls.entries()) {
+      for (const [index, [s, published, dep]] of t.calls.entries()) {
+        if (passedStop(t, t.calls[index])) continue
+        const arr = passengerArrival(t, index)
         if (boards.length && (!t.toei || t.calls[index][5] !== 1)) {
           let best
           for (const board of boards) {
@@ -114,6 +133,7 @@ export function plans(trains, from, to, now, route, core, walk = 300, robust = f
               s,
               start,
               arr,
+              published,
               fare,
               subway,
               startZone,
@@ -149,7 +169,9 @@ export function plans(trains, from, to, now, route, core, walk = 300, robust = f
             if (dep < prev.arrival + time || prev.legs.some((l) => l.id === t.id)) continue
             const early = timingBuffer(t, index, true)
             const link =
-              round || firstWalk ? connection(core, dep - prev.arrival, walk, prev.late, early) : null
+              round || firstWalk || source !== s
+                ? connection(core, dep - prev.arrival, walk, prev.late, early)
+                : null
             boards.push({
               early,
               connection: link,

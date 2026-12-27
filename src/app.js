@@ -1,7 +1,7 @@
 import { noticeIndex } from './notices.js'
 import { predictionKey } from './precision.js'
 import { previewTrack, buildTrack } from './construction.js'
-import { connection, timingBuffer } from './planner.js'
+import { connection, timingBuffer, passengerArrival, passedStop } from './planner.js'
 import { savedNames, saveWorld, readWorld } from './saves.js'
 import { market, account } from './operator.js'
 import { useGrowth } from './quantized.js'
@@ -190,7 +190,7 @@ function showTrip() {
     ([s, , , seq]) => s === leg.s && (leg.arrivalSequence == null || leg.arrivalSequence === seq),
   )
   if (call) {
-    leg.arr = call[1]
+    leg.arr = passengerArrival(t, t.calls.indexOf(call))
     leg.late = timingBuffer(t, t.calls.indexOf(call))
     if (!next) j.finish = leg.arr + (j.walkTo ? j.walk : 0)
   }
@@ -205,8 +205,10 @@ function showTrip() {
   const transfer =
     !onwardNotice?.cancelled &&
     onward?.calls.find(
-      ([s, , , seq]) =>
-        s === next.origin && (next.boardingSequence == null || next.boardingSequence === seq),
+      (c) =>
+        !passedStop(onward, c) &&
+        c[0] === next.origin &&
+        (next.boardingSequence == null || next.boardingSequence === c[3]),
     )
   if (transfer) {
     next.start = transfer[2]
@@ -867,10 +869,17 @@ function plan() {
                   ' ' +
                   platformName(l.origin) +
                   ' → ' +
-                  hh(l.arr).slice(0, 5) +
+                  (l.arr > l.published ? hh(l.arr) : hh(l.arr).slice(0, 5)) +
                   ' ' +
                   platformName(l.s) +
                   '</p>' +
+                  (l.arr > l.published
+                    ? '<small class="warn">公告到站 ' +
+                      hh(l.published) +
+                      '，推估晚 ' +
+                      duration(l.arr - l.published) +
+                      '</small>'
+                    : '') +
                   transferNote(l.connection) +
                   noticeLabel(l.notices) +
                   '</div>',
@@ -1848,6 +1857,7 @@ function tokyoCard() {
   if (!tokyo || w || !data.toeiStats) return ''
   const s = data.toeiStats
   const tram = s.tram
+  const transfer = s.transfers?.[6]
   const format = (x) => x.mae + ' 秒 · ' + ((100 * x.hits) / tram.n).toFixed(1) + '%'
   return card(
     '<h3>東京都交通局 · 回報校正</h3>' +
@@ -1864,7 +1874,26 @@ function tokyoCard() {
           group('誤差 P95', tram.before.p95 + ' → ' + tram.after.p95 + ' 秒') +
           '<p>以新模型鎖定的相同車次與站序比較。已過期的公告只列入都電對照。</p>'
         : '<p>都電站間時間重建尚無本版配對。</p>') +
-      '<p>預測提前 1 至 5 分鐘鎖定，與來源標註不確定度 30 秒以內的後續回報比較。未列入實際到站達標率。</p>',
+      '<p>預測提前 1 至 5 分鐘鎖定，與來源標註不確定度 30 秒以內的後續回報比較。未列入實際到站達標率。</p>' +
+      (transfer
+        ? '<h3>都電 · 轉乘緩衝</h3>' +
+          [
+            ['late', '晚到'],
+            ['early', '提早離站'],
+          ]
+            .map(([key, label]) => {
+              const x = transfer[key]
+              return (
+                group(label + ' · 已核對', x.n + ' 筆') +
+                (x.seconds == null
+                  ? '<small>累積 30 筆後啟用校正</small>'
+                  : group('緩衝不足 · 原始 → 校正', x.sourceMiss + ' → ' + x.adjustedMiss + ' 筆') +
+                    group('平均增加', duration(x.extra)))
+              )
+            })
+            .join('') +
+          '<p>各取最近 400 筆回報修訂，分開估算晚到與提早離站的緩衝。這項比較無法確認旅客是否成功轉乘。</p>'
+        : '<p>都電 · 轉乘緩衝尚在收集後續回報。</p>'),
   )
 }
 function jrCard() {

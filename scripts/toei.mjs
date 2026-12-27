@@ -98,6 +98,7 @@ export function refreshToei(core, route) {
       scoreToei(audit, trips, current, midnight, core, now, route)
       current.stats = reportToei(audit)
       current.legs = audit.legs
+      current.transferProfile = audit.transferProfile
       current.bias = Object.fromEntries(
         Object.entries(audit.bias)
           .filter(([, b]) => b.n >= 5 && b.candidateLoss < b.rawLoss && b.misses <= b.rawMisses)
