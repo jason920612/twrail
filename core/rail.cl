@@ -103,3 +103,21 @@ fn drift implements Drift {
     return [miss, samples, prior] = (miss*10000+20*prior)/(samples+20);
 }
 
+// Compare millisecond timestamps without rounding a miss down to 15 seconds.
+intent OnTarget<i64>(errorMs:0..86400000) -> 0..1 {
+    uses [];
+    ensures result == (errorMs<=15000 ? 1 : 0);
+}
+fn onTarget implements OnTarget {
+    return [errorMs] = errorMs<=15000 ? 1 : 0;
+}
+
+// Learn signed persistent timing bias. Dampen sparse samples, cap influence
+// on future predictions, and leave the original errors intact for evaluation.
+intent Bias<i64>(offset:-180..180, residual:-86400..86400) -> -180..180 {
+    uses [];
+    ensures result == (offset*4+residual>900 ? 180 : offset*4+residual< -900 ? -180 : (offset*4+residual)/5);
+}
+fn bias implements Bias {
+    return [offset, residual] = offset*4+residual>900 ? 180 : offset*4+residual< -900 ? -180 : (offset*4+residual)/5;
+}

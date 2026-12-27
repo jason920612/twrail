@@ -125,3 +125,69 @@ test('route observation probabilities are directional and require three independ
   assert.deepEqual(predictNext(m, train, '0401', ['0402']), { station: '0402', confidence: 100, n: 3 })
   assert.equal(predictNext(m, { ...train, dir: -1 }, '0401', ['0402']), null)
 })
+
+import { newAudit, lockPredictions, evaluate, summary, applyBias } from './precision.js'
+test('locked forecasts use only independent arrivals, with an inclusive 15 second boundary', () => {
+  const audit = newAudit()
+  const day = '20261227',
+    station = '1000',
+    midnight = 1700000000000
+  const trips = ['a', 'b', 'c', 'd'].map((id) => ({
+    id,
+    kind: '區間',
+    calls: [
+      ['0990', 0, 0],
+      [station, 200, 225],
+    ],
+  }))
+  lockPredictions(audit, trips, midnight + 10000, midnight, day)
+  trips[0].calls[1][1] = 215
+  lockPredictions(audit, trips, midnight + 20000, midnight, day)
+  const event = (train, delta) => ({
+    type: 'arrival',
+    source: 'independent-test-fixture',
+    train,
+    day,
+    station,
+    precisionMs: 1000,
+    actualMs: midnight + 200000 + delta,
+  })
+  const now = midnight + 300000
+  const events = [
+    event('a', 15000),
+    event('a', 15000),
+    event('b', -15001),
+    { ...event('c', 0), precisionMs: 60000 },
+    { ...event('d', 0), type: 'feedUpdate' },
+  ]
+  evaluate(audit, events, now, core)
+  evaluate(audit, events, now, core)
+  assert.deepEqual(summary(audit, now), {
+    n: 2,
+    hits: 1,
+    p95: 15001,
+    max: 15001,
+    overdue: 2,
+    pending: 0,
+    recentMiss: 0.5,
+  })
+  assert.equal(audit.history[0].expected, midnight + 200000)
+  assert.equal(summary(newAudit(), now).p95, null)
+})
+test('validated station corrections preserve arrival order and overrun risk raises calibration priority', () => {
+  const trips = [
+    {
+      kind: '區間',
+      calls: [
+        ['0990', 100, 120],
+        ['1000', 160, 170],
+        ['1010', 180, 195],
+      ],
+    },
+  ]
+  applyBias(trips, { '區間|1000': { n: 4, value: 80 } })
+  assert.equal(trips[0].calls[1][2], 179)
+  const state = { at: 1000000 }
+  assert.equal(assess(state, 1600000, fresh(), core).due, false)
+  assert.equal(assess(state, 1600000, fresh(), core, { n: 8, recentMiss: 1 }).due, true)
+})

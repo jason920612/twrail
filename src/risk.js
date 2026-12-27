@@ -1,21 +1,22 @@
-// Learn how often the decaying delay estimate misses the next report by >2 min.
+// Learn how often the decaying delay estimate misses the next report by >15s. Minute reports are a drift proxy only.
 // An age bucket and the preceding disruption regime partition the validation set.
 export function predicted(delay, minutes) {
-  return Math.round(delay * Math.exp(-Math.max(0, minutes - 5) / 45))
+  return Math.round(delay * 60 * Math.exp(-Math.max(0, minutes - 5) / 45)) / 60
 }
-export function assess(state, now, model, core) {
+export function assess(state, now, model, core, validation) {
   const age = Math.max(0, (now - (state.at || 0)) / 60000)
   const bucket = [5, 10, 20, 40, 80].find((t) => age < t) || 160
   const rank = state.rapid || 0
-  const key = bucket + '-' + (rank > 0.2 ? 'volatile' : 'normal')
+  const key = '15s-' + bucket + '-' + (rank > 0.2 ? 'volatile' : 'normal')
   const { miss = 0, n = 0 } = state.bins?.[key] || {}
   const errors = Object.entries(model.sections)
     .filter(([k]) => k.startsWith('TRA:'))
     .flatMap(([, v]) => v.errors)
-  const noise = errors.length ? errors.filter((e) => e > 120).length / errors.length : 0.12
+  const noise = errors.length ? errors.filter((e) => e > 15).length / errors.length : 0.12
   const delays = Object.values(state.delays || {})
   const disrupted = delays.filter((d) => Math.abs(d) >= 10).length / Math.max(1, delays.length)
-  const hazard = 0.014 + 0.06 * rank + 0.02 * noise + 0.06 * disrupted
+  const validated = validation?.n >= 5 ? validation.recentMiss : 0
+  const hazard = 0.021 + validated * 0.07 + 0.06 * rank + 0.02 * noise + 0.06 * disrupted
   const prior = 1 - Math.exp(-age * hazard)
   const estimate = core.drift(miss, n, Math.round(10000 * prior)) / 10000
   // Unobserved changes accumulate even in a previously stable network.
@@ -43,7 +44,7 @@ export function record(state, snap, decision) {
     delays[t.id] = t.delay
     if (state.delays?.[t.id] != null && decision.age < 180) {
       n++
-      if (Math.abs(t.delay - predicted(state.delays[t.id], decision.age)) > 2) miss++
+      if (Math.abs(t.delay - predicted(state.delays[t.id], decision.age)) * 60 > 15) miss++
     }
   }
   const bins = state.bins || {}

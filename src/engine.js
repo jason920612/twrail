@@ -1,3 +1,4 @@
+import { applyBias } from './precision.js'
 import { predictNext } from './model.js'
 export const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
 export const distance = (a, b) =>
@@ -67,13 +68,16 @@ export function point(path, d) {
   return points[i].map((x, j) => points[i - 1][j] + (x - points[i - 1][j]) * f)
 }
 export function buildTrips(data, jp, net, route, core) {
+  return applyBias(rawTrips(data, jp, net, route, core), data.bias)
+}
+function rawTrips(data, jp, net, route, core) {
   const rows = data.snap?.rows || data.snap?.prior || [],
     byId = new Map(rows.map((t) => [t.id, t]))
   if (!jp) {
     const service = data.trains.map((t) => {
       const live = byId.get(t.id),
         delay = clamp(+live?.delay || 0, 0, 240)
-      const calls = t.calls.map(([s, a, d]) => [s, a + delay * 60, d + delay * 60])
+      const calls = t.calls.map(([s, a, d]) => [s, a + Math.round(delay * 60), d + Math.round(delay * 60)])
       for (let i = 1; i < calls.length; i++) {
         const [s, a, d] = calls[i],
           [u, , depart] = calls[i - 1]
@@ -86,7 +90,13 @@ export function buildTrips(data, jp, net, route, core) {
           }
         }
       }
-      return { ...t, calls, delay, observed: live?.station, cars: t.kind === '新自強' ? 12 : 8 }
+      return {
+        ...t,
+        calls,
+        delay: Math.round(delay),
+        observed: live?.station,
+        cars: t.kind === '新自強' ? 12 : 8,
+      }
     })
     return propagate(service, data.trains, core, data.calibrated ? localTime(data.calibrated, false) : 0)
   }

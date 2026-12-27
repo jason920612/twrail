@@ -1,3 +1,5 @@
+import { newAudit, lockPredictions, evaluate, summary } from '../src/precision.js'
+import { buildTrips, geometry } from '../src/engine.js'
 import { jpId, corridors } from '../src/japan.js'
 import { assess, record, predicted, allowed } from '../src/risk.js'
 import { execFile } from 'node:child_process'
@@ -223,6 +225,54 @@ async function update(region) {
   await busy[region]
   busy[region] = null
 }
+const route = geometry(network)
+const audits = {
+  tw: read('local/precision-tw.json', newAudit()),
+  jp: read('local/precision-jp.json', newAudit()),
+}
+function recentTW(snap, when) {
+  if (!snap?.at) return snap
+  if (date(snap.at) !== date(when)) return
+  if (when - snap.at <= 300000) return snap
+  return {
+    issue: snap.issue || '以歷史偏差推估',
+    last: snap.at,
+    prior: snap.rows?.map((t) => ({ id: t.id, delay: predicted(t.delay, (when - snap.at) / 60000) })),
+  }
+}
+async function auditPredictions(region) {
+  const jp = region === 'jp',
+    h = jp ? 9 : 8,
+    audit = audits[region]
+  const file = 'local/arrivals-' + region + '.jsonl'
+  const events = []
+  if (fs.existsSync(file)) {
+    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+      try {
+        const e = JSON.parse(line)
+        if (e) events.push(e)
+      } catch {}
+    }
+  }
+  await busy[region]
+  const now = Date.now(),
+    day = date(now, h),
+    midnight = now - ((now + h * 3600000) % 86400000)
+  const snap = jp ? latest.jp : recentTW(latest.tw, now)
+  evaluate(audit, events, now, rail)
+  if (!jp || (snap?.at && now - snap.at <= 300000)) {
+    const data = {
+      model,
+      snap,
+      calibrated: latest[region]?.at,
+      bias: audit.bias,
+      trains: jp ? [] : await schedule(day),
+    }
+    const trains = buildTrips(data, jp, network, route, rail)
+    lockPredictions(audit, trains, Date.now(), midnight, day)
+  }
+  save('local/precision-' + region + '.json', audit)
+}
 export function setup(server) {
   let risk,
     working = false
@@ -238,7 +288,7 @@ export function setup(server) {
         at: latest.tw?.at,
         delays: Object.fromEntries((latest.tw?.rows || []).map((t) => [t.id, t.delay])),
       })
-      risk = assess(state, clock, model, rail)
+      risk = assess(state, clock, model, rail, summary(audits.tw, clock))
       const active = (await schedule(day)).filter(
         (t) => t.calls[0][1] <= sec && t.calls.at(-1)[2] > sec,
       ).length
@@ -256,11 +306,12 @@ export function setup(server) {
       if (latest.tw?.at > (state.at || 0)) {
         const updated = record(state, latest.tw, risk)
         save('local/risk.json', updated)
-        risk = { ...risk, ...assess(updated, Date.now(), model, rail) }
+        risk = { ...risk, ...assess(updated, Date.now(), model, rail, summary(audits.tw, clock)) }
       }
     } catch {
       if (risk) risk.unavailable = true
     } finally {
+      await Promise.allSettled(['jp', 'tw'].map(auditPredictions))
       working = false
     }
   }
@@ -289,23 +340,19 @@ export function setup(server) {
             .split('\n')
             .reverse()
             .map((x) => JSON.parse(x))
-            .find((s) => s.at <= when && when - s.at < 300000)
+            .find((s) => s.at <= when && when - s.at < (jp ? 300000 : 5400000))
       } else {
         await busy[r]
         snap = latest[r]
       }
-      if (snap?.at && !jp && date(snap.at) !== day) snap = undefined
-      if (snap?.at && !jp && when - snap.at > 300000)
-        snap = {
-          issue: snap.issue || '以歷史偏差推估',
-          last: snap.at,
-          prior: snap.rows?.map((t) => ({ id: t.id, delay: predicted(t.delay, (when - snap.at) / 60000) })),
-        }
+      if (!jp) snap = recentTW(snap, when)
       if (jp && snap?.at && Date.now() - snap.at > 300000 && when >= Date.now() - 90000)
         snap = { issue: 'JR 資料已過期' }
       const result = {
         day,
         risk: jp ? null : risk,
+        precision: summary(audits[r], Date.now()),
+        bias: audits[r].bias,
         calibrated: when < Date.now() - 90000 ? snap?.at : latest[r]?.at,
         snap,
         model: { ...model, last: undefined },

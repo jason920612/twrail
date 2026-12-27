@@ -385,10 +385,11 @@ function render() {
   if (tab === 4) {
     const m = w ? w.model : data.model
     el.innerHTML =
+      precisionCard() +
       riskCard() +
       card(
         stats(stat('模型版本', 'v' + m.version), stat('觀測樣本', m.samples)) +
-          group('平均絕對誤差', m.tests ? m.mae.toFixed(1) + ' 秒' : '等待重複觀測') +
+          group('區間觀測間隔平均誤差', m.tests ? m.mae.toFixed(1) + ' 秒' : '等待重複觀測') +
           '<p>依車種與站間區段學習行駛秒數。候選估計在下一次觀測誤差較低時才採用。</p>',
       ) +
       card(
@@ -595,10 +596,7 @@ function telemetry() {
     return
   }
   $('#telemetry').innerHTML =
-    stats(
-      stat('推估 km/h', Math.round(v.speed * 3.6)),
-      stat('預定到站', hh(v.t.calls[v.i + 1][1]).slice(0, 5)),
-    ) +
+    stats(stat('推估 km/h', Math.round(v.speed * 3.6)), stat('推估到站', hh(v.t.calls[v.i + 1][1]))) +
     (w
       ? '<small>載客 ' +
         w.cars[selected].people +
@@ -1104,8 +1102,21 @@ function riskCard() {
       '<p>' +
       (r.initial
         ? '樣本不足，使用初步估計。'
-        : '同類時段 ' + r.n + ' 次比較，' + r.miss + ' 次偏差超過兩分鐘。') +
-      '風險評分結合資料年齡、延誤變化與歷史偏差，並非 GPS 定位精度。</p>' +
+        : '同類時段 ' + r.n + ' 次比較，' + r.miss + ' 次回報差距超過 15 秒。') +
+      '分鐘級回報僅用於風險評分，不計入 15 秒達標率。</p>' +
       (r.unavailable ? '<small class="warn">暫時無法使用官方校正</small>' : ''),
+  )
+}
+
+function precisionCard() {
+  if (w || !data.precision) return ''
+  const p = data.precision
+  return card(
+    '<h3>到站誤差目標 · ≤ 15 秒</h3>' +
+      group('實測達標率', p.n ? ((100 * p.hits) / p.n).toFixed(1) + '%' : '尚無秒級實測') +
+      group('達標 / 可核對', p.hits + ' / ' + p.n) +
+      group('等待到站 / 缺實測', p.pending + ' / ' + p.overdue) +
+      (p.n ? group('第 95 百分位 / 最大誤差', p.p95 / 1000 + ' / ' + p.max / 1000 + ' 秒') : '') +
+      '<p>預測於預估到站前 1 至 5 分鐘鎖定。只有獨立秒級到站紀錄才列入評分。模型推估可能超過 15 秒。</p>',
   )
 }
