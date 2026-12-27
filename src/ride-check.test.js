@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { stopDetector, rideTarget, compareStop, watchRide } from './ride-check.js'
+import { stopDetector, rideTarget, rideTrial, compareStop, watchRide } from './ride-check.js'
 const core = new WebAssembly.Instance(new WebAssembly.Module(readFileSync('public/rail.wasm'))).exports
 const start = 100000,
   target = [121, 25]
@@ -110,4 +110,73 @@ test('Position watch releases on denial and cancellation and ignores late callba
   onError({ code: 1 })
   assert.equal(displayed, 1)
   assert.equal(clear, 2)
+})
+
+test('Device comparisons preserve the first forecast and never score an adjustment made under 30s ahead', () => {
+  const next = { issued: 100000, expected: 250000 }
+  const stop = { left: 154000, right: 155000 }
+  const trial = rideTrial({ expected: 134000 }, stop, next, 162000)
+  assert.deepEqual(trial, { issued: 162000, expected: 270000 })
+  assert.equal(next.expected, 250000)
+  assert.equal(rideTrial({ expected: 154500 }, stop, next, 162000).expected, next.expected)
+  assert.equal(rideTrial({ expected: 134000 }, stop, next, 250000), undefined)
+  const result = compareStop({ ...next, trial }, { left: 269000, right: 270000 }, core)
+  assert.equal(result.verdict, 'outside')
+  assert.equal(result.trial.verdict, 'inside')
+  assert.equal(compareStop({ ...next, trial }, { left: 191999, right: 192000 }, core).trial, undefined)
+})
+
+test('A two-stop ride waits for a fresh lock with one watch and freezes the adjusted prediction before stopping', (t) => {
+  t.mock.method(Date, 'now', () => start)
+  let send,
+    cleared = 0,
+    lookups = 0
+  const geo = {
+    watchPosition(fn) {
+      send = fn
+      return 1
+    },
+    clearWatch() {
+      cleared++
+    },
+  }
+  const rows = []
+  const first = { target, neighbours: [], expected: start - 10000, issued: start - 100000 }
+  const second = { target, neighbours: [], expected: start + 70000, issued: start }
+  const cancel = watchRide(
+    geo,
+    first,
+    core,
+    () => {},
+    (...args) => rows.push(args),
+    () => (rows.length ? undefined : () => (++lookups === 1 ? undefined : second)),
+  )
+  const approach = (offset) => {
+    const points = [120, 100, 80, 62, 46, 32, 20, 11, 5, 1, 0, 0, 0, 0, 0, 0, 0]
+    for (const [i, m] of points.entries()) {
+      const sample = fix(offset + i, m, [20, 20, 20, 18, 16, 14, 12, 9, 6, 4][i] ?? 0)
+      Date.now.mock.mockImplementation(() => sample.timestamp)
+      send(sample)
+    }
+  }
+  try {
+    approach(0)
+    assert.equal(rows.length, 1)
+    assert.equal(cleared, 0)
+    assert.equal(rows[0][3], false)
+    for (let i = 17; i < 19; i++) {
+      Date.now.mock.mockImplementation(() => start + i * 1000)
+      send(fix(i, 0, 0))
+    }
+    second.expected += 100000
+    approach(80)
+    assert.equal(rows.length, 2)
+    assert.equal(rows[1][2].expected, start + 70000)
+    assert.equal(rows[1][2].trial.expected, start + 89000)
+    assert.equal(rows[1][0].trial.verdict, 'inside')
+    assert.equal(rows[1][3], true)
+    assert.equal(cleared, 1)
+  } finally {
+    cancel()
+  }
 })

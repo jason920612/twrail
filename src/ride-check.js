@@ -99,6 +99,24 @@ export function rideTarget(v, audit, stops, now) {
       .filter(Boolean),
   }
 }
+// Carry only the part of the previous error outside the sampling interval.
+// Limit the experiment to one subsequent stop and never rewrite the lock.
+export function rideTrial(previous, stop, target, now) {
+  if (now < stop.right || now < target.issued || target.expected <= now) return
+  const delta = Math.min(stop.right, Math.max(stop.left, previous.expected)) - previous.expected
+  const expected = target.expected + Math.max(-120000, Math.min(120000, delta))
+  if (expected <= now) return
+  return { issued: now, expected }
+}
+function compareWindow(expected, issued, left, right, core) {
+  const low = core.windowLoss(expected - issued, left - issued, right - issued)
+  const high = Math.max(Math.abs(expected - left), Math.abs(expected - right))
+  return {
+    low,
+    high,
+    verdict: core.onTarget(high) ? 'inside' : !core.onTarget(low) ? 'outside' : 'uncertain',
+  }
+}
 export function compareStop(target, stop, core) {
   const { issued, expected } = target
   const { left, right } = stop
@@ -112,18 +130,18 @@ export function compareStop(target, stop, core) {
     expected - issued > 300000
   )
     return
-  const low = core.windowLoss(expected - issued, left - issued, right - issued)
-  const high = Math.max(Math.abs(expected - left), Math.abs(expected - right))
-  return {
-    low,
-    high,
-    verdict: core.onTarget(high) ? 'inside' : !core.onTarget(low) ? 'outside' : 'uncertain',
-  }
+  const result = compareWindow(expected, issued, left, right, core)
+  const trial = target.trial
+  if (trial && left - trial.issued >= 30000)
+    result.trial = compareWindow(trial.expected, trial.issued, left, right, core)
+  return result
 }
 
 // Browser only. Neither position samples nor timing results leave this tab.
-export function watchRide(geo, target, core, display, record) {
-  const detect = stopDetector(target.target, target.neighbours, Date.now())
+export function watchRide(geo, target, core, display, record, next) {
+  let detect = stopDetector(target.target, target.neighbours, Date.now())
+  let waiting, previous, interval
+  const deadline = Date.now() + 600000
   let watch,
     timer,
     closed = false
@@ -137,18 +155,31 @@ export function watchRide(geo, target, core, display, record) {
     stop()
     display(message, true)
   }
-  timer = setTimeout(() => end('10 分鐘內沒有足夠的停車訊號，已停止定位。'), 600000)
+  const timeout = () => end('已滿 10 分鐘，已停止定位。')
+  timer = setTimeout(timeout, 600000)
   try {
     watch = geo.watchPosition(
       (fix) => {
         if (closed) return
-        const signal = detect(fix, Date.now())
+        const now = Date.now()
+        if (now >= deadline) return timeout()
+        if (waiting) {
+          const locked = waiting(now)
+          if (!locked) return display('等待下一站鎖定預測', false)
+          target = { ...locked, trial: rideTrial(previous, interval, locked, now) }
+          detect = stopDetector(target.target, target.neighbours, now)
+          waiting = undefined
+        }
+        const signal = detect(fix, now)
         if (!signal) return
-        if (signal.message) return display(signal.message, false)
+        if (signal.message) return display(signal.message, false, target)
         const result = compareStop(target, signal, core)
-        stop()
-        if (result) record(result, signal)
-        else display('時間資料不足，已停止定位。', true)
+        if (!result) return end('時間資料不足，已停止定位。')
+        waiting = next?.()
+        previous = target
+        interval = signal
+        if (!waiting) stop()
+        record(result, signal, target, !waiting)
       },
       (err) => {
         if (!closed) end(err.code === 1 ? '未取得定位權限，已停止。' : '無法持續定位，已停止。')

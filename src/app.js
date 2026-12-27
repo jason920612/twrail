@@ -1322,15 +1322,32 @@ function checkRide() {
   const id = region + '|' + target.key
   const stamp = (ms) => hh(localTime(ms, jp)) + '.' + String(ms % 1000).padStart(3, '0')
   if (rideChecks.has(id)) return toast('本站已核對，請至學習與分析查看')
+  const day = data.precision.day
+  const following = []
+  const seen = new Set([target.station])
+  for (let i = v.i + 1; i <= v.i + 2 && v.t.calls[i + 1]; i++) {
+    const station = v.t.calls[i + 1][0]
+    const key = predictionKey(v.t, i + 1, day)
+    if (!key || !net.stops[station]?.p || seen.has(station) || rideChecks.has(region + '|' + key)) break
+    seen.add(station)
+    following.push({ station, i, key })
+  }
   modal(
     '<h2>車上定位核對</h2>' +
       group('車次 / 下一站', esc(target.train) + ' · ' + name(target.station)) +
       group('首次鎖定的預估到站', hh(localTime(target.expected, jp))) +
       '<p>只在已搭上這班車時啟用。保持此視窗開啟，裝置會依速度和站距辨識停車。關閉、切到背景、偵測完成或滿 10 分鐘就停止。</p>' +
+      (following.length
+        ? '<label><input type="checkbox" id="rideSeries">連續核對至 ' +
+          name(following.at(-1).station) +
+          '（最多 ' +
+          (following.length + 1) +
+          ' 站）</label><p>下一站有鎖定預測時，另用前一站偏差試算。下車前請停止定位。</p>'
+        : '') +
       '<p>平台不傳送或儲存定位座標。比較結果只留在這個分頁，重新整理即清除。定位可能誤判臨時停車，不列入正式實測，也不調整全網預測。</p>' +
-      '<div id="rideStatus" role="status"></div><button class="full primary" id="rideStart">我已上車，啟用定位</button><button class="full" id="rideClose">取消</button>',
+      '<div id="rideStatus"><div id="rideLog"></div><div id="rideMessage" role="status"></div></div><button class="full primary" id="rideStart">我已上車，啟用定位</button><button class="full" id="rideClose">取消</button>',
   )
-  const status = $('#rideStatus'),
+  const status = $('#rideMessage'),
     start = $('#rideStart'),
     close = $('#rideClose')
   close.onclick = () => {
@@ -1342,6 +1359,9 @@ function checkRide() {
       status.textContent = '這筆預測已過期，請重新選取列車。'
       return
     }
+    const series = $('#rideSeries')
+    if (!series?.checked) following.length = 0
+    if (series) series.disabled = true
     start.remove()
     close.textContent = '停止定位並關閉'
     status.textContent = '等待定位授權與連續定位…'
@@ -1349,26 +1369,38 @@ function checkRide() {
       navigator.geolocation,
       target,
       core,
-      (message, done) => {
-        status.textContent = message
+      (message, done, active) => {
+        status.textContent = active ? net.stops[active.station].name + ' · ' + message : message
+        if (active?.trial)
+          status.textContent +=
+            ' · 原預測 ' + stamp(active.expected) + ' · 前站校正試算 ' + stamp(active.trial.expected)
         if (done) {
           endRide()
           close.textContent = '關閉'
         }
       },
-      (result, signal) => {
-        endRide()
-        close.textContent = '關閉'
-        rideChecks.set(id, { region, ...result })
-        status.innerHTML =
+      (result, signal, active, done) => {
+        if (done) {
+          endRide()
+          close.textContent = '關閉'
+        }
+        rideChecks.set(region + '|' + active.key, { region, ...result })
+        const range = (x) => (x.low / 1000).toFixed(3) + ' – ' + (x.high / 1000).toFixed(3) + ' 秒'
+        $('#rideLog').innerHTML +=
+          group(name(active.station), rideLabels[result.verdict]) +
           group('偵測停車區間', stamp(signal.left) + ' – ' + stamp(signal.right)) +
-          group(
-            '可能絕對偏差',
-            (result.low / 1000).toFixed(3) + ' – ' + (result.high / 1000).toFixed(3) + ' 秒',
-          ) +
-          '<p>' +
-          rideLabels[result.verdict] +
-          '，已停止定位。</p>'
+          group('可能絕對偏差', range(result)) +
+          (result.trial ? group('前站校正試算偏差', range(result.trial)) : '')
+        status.textContent = done ? '已停止定位。' : '繼續核對下一站…'
+      },
+      () => {
+        const item = following.shift()
+        if (!item) return
+        return (now) => {
+          if (!live || w || region !== rideRegion()) return
+          const next = rideTarget({ t: v.t, i: item.i }, data.precision, net.stops, now)
+          if (next?.key === item.key) return next
+        }
       },
     )
   }
@@ -2146,12 +2178,24 @@ function precisionCard() {
   if (w || !data.precision) return ''
   const p = data.precision
   const rides = [...rideChecks.values()].filter((x) => x.region === rideRegion())
+  const paired = rides.filter((x) => x.trial)
   const device = card(
     '<h3>車上定位 · 本分頁</h3>' +
       (rides.length
         ? Object.entries(rideLabels)
             .map(([k, label]) => group(label, rides.filter((x) => x.verdict === k).length + ' 筆'))
-            .join('') + btn('clearRideChecks', '清除此路網的定位核對結果', 'full')
+            .join('') +
+          (paired.length
+            ? group('提前至少 30 秒試算', paired.length + ' 筆') +
+              group(
+                '區間全在 15 秒內 · 原值 → 前站校正',
+                paired.filter((x) => x.verdict === 'inside').length +
+                  ' → ' +
+                  paired.filter((x) => x.trial.verdict === 'inside').length +
+                  ' 筆',
+              )
+            : '') +
+          btn('clearRideChecks', '清除此路網的定位核對結果', 'full')
         : '<p>搭車時，選取已有下一站鎖定預測的即時列車，從詳情啟用定位核對。預設關閉。</p>') +
       '<p>只對照裝置偵測的停車時間，定位或站點辨識可能有誤。</p>',
   )
