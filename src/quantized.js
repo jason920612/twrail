@@ -96,6 +96,7 @@ export function reportPoint(t, station, route, core) {
   }
   return point
 }
+const recoverableDwell = (arr, dep) => Math.min(180, Math.max(0, dep - arr))
 export function advance(t, state, index, refs, core, offset = 0) {
   let delay = state.center,
     spread = state.sigma
@@ -107,7 +108,7 @@ export function advance(t, state, index, refs, core, offset = 0) {
     const duration = Math.max(0, (j > index ? offset : full) - skip)
     const typical = refs.get([t.kind, a, b].join('|')) ?? full
     const slack = Math.round((Math.max(0, Math.min(60, full - typical)) * duration) / Math.max(1, full))
-    const dwell = skip ? 0 : Math.min(180, Math.max(0, dep - arr))
+    const dwell = skip ? 0 : recoverableDwell(arr, dep)
     delay -= core.recovery(Math.min(86400, delay), duration, duration - slack, dwell)
     spread = Math.hypot(spread, Math.sqrt(duration * 0.85 + 36))
   }
@@ -393,7 +394,8 @@ export function updateFilter(filter, trips, snap, core, route) {
 }
 export const blankFilter = () => ({ at: 0, trains: {} })
 export function inferCalls(t, state, refs, core, now) {
-  const rangeSamples = []
+  const rangeSamples = [],
+    dwellCuts = {}
   const calls = [],
     bounds = []
   let est = state
@@ -415,7 +417,23 @@ export function inferCalls(t, state, refs, core, now) {
       hi = Math.max(state.high, hi)
     }
     bounds.push([lo + a, hi + a])
-    calls.push([s, a + selected, d + selected])
+    // advance already recovers dwell in the following arrival. Allocate
+    // that part at departure, without applying it a second time in motion.
+    let cut = 0
+    if (
+      i >= state.index &&
+      i + 1 < t.calls.length &&
+      d - a > 30 &&
+      !(i === state.index && state.offset) &&
+      state.method !== 'growth' &&
+      state.method !== 'carry'
+    ) {
+      const saved = core.recovery(Math.min(86400, est.center), 0, 0, recoverableDwell(a, d))
+      const estimate = (x) => selectDelay(x, state.minute, state.method)
+      cut = estimate(est.center) - estimate(est.center - saved)
+      if (cut) dwellCuts[i] = cut
+    }
+    calls.push([s, a + selected, d + selected - cut])
   }
-  return { calls, bounds, rangeSamples }
+  return { calls, bounds, rangeSamples, dwellCuts }
 }

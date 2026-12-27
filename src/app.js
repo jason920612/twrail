@@ -929,6 +929,9 @@ function plan() {
                       duration(l.arr - l.published) +
                       '</small>'
                     : '') +
+                  (l.dwellCut
+                    ? '<small class="warn">預估縮短停站 ' + l.dwellCut + ' 秒，已計入上車時間</small>'
+                    : '') +
                   boardingNote(l) +
                   transferNote(l, r.legs[i - 1]) +
                   noticeLabel(l.notices) +
@@ -1111,6 +1114,10 @@ function telemetry() {
   }
   const audit = !w && live && data.precision
   const frozen = w?.cars[selected]?.frozen
+  const cutIndex =
+    !w && v.t.quantized?.dwellCuts
+      ? v.t.calls.findIndex((call, i) => i >= v.i && call[2] >= now && v.t.quantized.dwellCuts[i])
+      : -1
   const locked = audit?.locked?.[predictionKey(v.t, v.i + 1, audit.day)]
   $('#telemetry').innerHTML =
     stats(
@@ -1126,6 +1133,15 @@ function telemetry() {
         ' · 預估到站 ' +
         hh(localTime(locked[1], jp)) +
         '</p>'
+      : '') +
+    (cutIndex >= 0
+      ? '<p>' +
+        name(v.t.calls[cutIndex][0]) +
+        ' 預估縮短停站 ' +
+        v.t.quantized.dwellCuts[cutIndex] +
+        ' 秒 · ' +
+        hh(v.t.calls[cutIndex][2]) +
+        ' 開車</p>'
       : '') +
     (!w && v.t.bounds ? '<p>推估範圍 ' + v.t.bounds[v.i + 1].map(hh).join(' – ') + '</p>' : '') +
     (!w && v.t.quantized?.rangeSamples?.[v.i + 1]

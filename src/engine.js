@@ -137,7 +137,7 @@ function rawTrips(data, jp, net, route, core) {
           : t.calls[state.index]?.[0] === state.station) &&
         (!live?.station || (live.station === state.station && live.delay === state.minute))
       ) {
-        const { calls, bounds, rangeSamples } = inferCalls(t, state, refs, core, data.when)
+        const { calls, bounds, rangeSamples, dwellCuts } = inferCalls(t, state, refs, core, data.when)
         return {
           ...t,
           calls,
@@ -147,6 +147,8 @@ function rawTrips(data, jp, net, route, core) {
             method: state.method,
             methodSamples: state.methodSamples,
             rangeSamples,
+            dwellCuts,
+            scheduledDepartures: Object.fromEntries(Object.keys(dwellCuts).map((i) => [i, t.calls[i][2]])),
             n: state.count,
             minute: state.minute,
             station: state.station,

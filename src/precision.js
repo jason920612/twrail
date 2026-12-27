@@ -140,6 +140,15 @@ export function applyBias(trips, bias) {
       const correction = Math.max(min, Math.min(max, b.value))
       call[1] += correction
       call[2] += correction
+      // Independently observed early arrivals may lengthen the stop.
+      // Never convert those seconds into a pre-schedule departure.
+      const floor = t.quantized?.scheduledDepartures?.[i]
+      if (call[2] < floor) {
+        const remaining = t.quantized.dwellCuts[i] - (floor - call[2])
+        if (remaining > 0) t.quantized.dwellCuts[i] = remaining
+        else delete t.quantized.dwellCuts[i]
+        call[2] = floor
+      }
       if (t.bounds) t.bounds[i] = t.bounds[i].map((x) => x + correction)
       ;(t.adjustments ??= {})[call[0]] = correction
     }

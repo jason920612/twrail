@@ -148,6 +148,7 @@ export function plans(trains, from, to, now, route, core, walk = 300, robust = f
               totalFare,
               late,
               notices,
+              dwellCut: t.quantized?.dwellCuts?.[board.index],
               early: board.early,
               boarding: board.boarding,
               connection: board.connection,
