@@ -18,6 +18,7 @@ export const color = (t) =>
           : t.kind === '沙盒'
             ? '#bb96ff'
             : '#ff795e'
+const railLayout = { 'line-join': 'round', 'line-cap': 'round' }
 const geo = (features) => ({ type: 'FeatureCollection', features })
 const feature = (type, coordinates, properties = {}) => ({
   type: 'Feature',
@@ -89,12 +90,12 @@ export function createMap(click, getCore) {
         ...aerial,
         relief: terrainSource,
         base: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' },
-        rails: { type: 'geojson', data: geo([]) },
+        rails: { type: 'geojson', tolerance: 0.1, data: geo([]) },
         stops: { type: 'geojson', data: geo([]) },
-        journey: { type: 'geojson', data: geo([]) },
+        journey: { type: 'geojson', tolerance: 0.1, data: geo([]) },
         notices: { type: 'geojson', data: geo([]) },
         draft: { type: 'geojson', data: geo([]) },
-        selected: { type: 'geojson', data: geo([]) },
+        selected: { type: 'geojson', tolerance: 0.1, data: geo([]) },
       },
       layers: [
         ...base.slice(0, -2),
@@ -104,24 +105,28 @@ export function createMap(click, getCore) {
         {
           id: 'glow',
           type: 'line',
+          layout: railLayout,
           source: 'rails',
           paint: { 'line-color': '#0d111b', 'line-width': lerp(9, 4, 14) },
         },
         {
           id: 'track',
           type: 'line',
+          layout: railLayout,
           source: 'rails',
           paint: { 'line-color': ['coalesce', ['get', 'color'], '#4bdac1'], 'line-width': lerp(9, 1.4, 5) },
         },
         {
           id: 'journey',
           type: 'line',
+          layout: railLayout,
           source: 'journey',
           paint: { 'line-color': '#ffc767', 'line-width': 5 },
         },
         {
           id: 'noticeTracks',
           type: 'line',
+          layout: railLayout,
           source: 'notices',
           filter: ['==', '$type', 'LineString'],
           paint: {
@@ -133,6 +138,7 @@ export function createMap(click, getCore) {
         {
           id: 'chosen',
           type: 'line',
+          layout: railLayout,
           source: 'selected',
           paint: { 'line-color': '#fff7d3', 'line-width': 4, 'line-dasharray': [2, 1] },
         },

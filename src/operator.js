@@ -152,7 +152,7 @@ export function dispatchCompany(w, route, core, addTrip) {
             valid = false
             break
           }
-          const path = route(a, b)
+          const path = route(a, b, false, line)
           const board = Math.min(120 * cars, core.demand(m.queues[k], fare, stats?.delay || 0, 0))
           const cost = expense(core, cars, path.len)
           const time = Math.ceil(path.len / 22) + 55
@@ -179,11 +179,10 @@ export function dispatchCompany(w, route, core, addTrip) {
     co.status = co.balance <= 0 ? '資金不足' : '等待有需求且可通行的路段'
     return
   }
-  const t = addTrip(w, best.stops, w.now, route, 'AI')
+  const t = addTrip(w, best.stops, w.now, route, 'AI', best.line)
   if (!t) return
   t.marketKey = best.key
   t.cars = best.cars
-  t.line = best.line
   co.fare = fare
   co.lastDispatch = w.now
   co.departures++

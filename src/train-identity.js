@@ -19,7 +19,7 @@ export function trainIdentity(t) {
   const key = String(t.id).replace(/⁻$/, '')
   const source = String(t.trainNo ?? '').trim()
   function identity(company, number, prefix = '', short = shortName[company] || company) {
-    const label = short + ' ' + prefix + number + (key !== t.id ? '（前日）' : '')
+    const label = short + ' ' + prefix + number + (key !== String(t.id) ? '（前日）' : '')
     return { company, short, number, prefix, label }
   }
   if (t.operator === '自營' || t.operator === 'AI') return identity(t.operator + '鐵路', key, '模擬 ')
@@ -41,7 +41,8 @@ export function trainIdentity(t) {
 }
 
 export const trainLabel = (t) => trainIdentity(t).label
-const normalized = (s) => s.normalize('NFKC').toLowerCase().replaceAll('台', '臺').replace(/\s+/g, '')
+const normalized = (s) =>
+  String(s).normalize('NFKC').toLowerCase().replaceAll('台', '臺').replace(/\s+/g, '')
 export function matchesTrain(t, query) {
   const { company, label, number, short } = trainIdentity(t)
   const q = normalized(query)

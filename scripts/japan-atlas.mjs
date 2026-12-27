@@ -1,3 +1,4 @@
+import { alignTracks, pruneReversals, splitAtReversals } from './alignment.mjs'
 // Build a separate nationwide graph so loading a Taiwan map never downloads it.
 import fs from 'node:fs'
 import { mlit } from './japan-network.mjs'
@@ -50,6 +51,7 @@ const stops = {},
   edges = {},
   lines = {},
   families = {},
+  variants = {},
   groups = new Map()
 function group(f) {
   const { N02_004: owner, N02_003: line } = f.properties
@@ -63,7 +65,10 @@ for (const f of layer('Station')) {
     path = f.geometry.coordinates
   const p = path[0].map((x, i) => +((x + path.at(-1)[i]) / 2).toFixed(6))
   stops[id] ??= { name, p, pref: prefecture(p) }
-  group(f).stations.push({ id, path })
+  const stop = stops[id]
+  if (distance(p, stop.p) > 0 && !stop.platforms?.some((q) => distance(q, p) === 0))
+    (stop.platforms ??= []).push(p)
+  group(f).stations.push({ id, path, p })
 }
 for (const f of layer('RailroadSection')) group(f).sections.push(f.geometry.coordinates)
 const reverse = (p) => p.slice().reverse()
@@ -85,6 +90,7 @@ for (const [name, { stations, sections }] of groups) {
     b.out.push({ b: a, path: reverse(path), length })
   }
   for (const path of sections) join(path)
+  const centres = new Map(stations.map((s) => [s.id, s.p]))
   for (const { id, path } of stations) {
     join(path)
     if (!platforms.has(id)) platforms.set(id, new Set())
@@ -113,7 +119,7 @@ for (const [name, { stations, sections }] of groups) {
   for (const [id, starts] of platforms) {
     const q = new Map(),
       seen = new Set()
-    for (const a of starts) q.set(a, { d: 0, path: [stops[id].p, a.p] })
+    for (const a of starts) q.set(a, { d: 0, path: [centres.get(id), a.p] })
     while (q.size) {
       let a,
         best = Infinity
@@ -128,7 +134,9 @@ for (const [name, { stations, sections }] of groups) {
       if (a.id && a.id !== id) {
         const k = [id, a.id].sort().join('-')
         if (!links.has(k) || links.get(k).d > best) {
-          const full = [...path, stops[a.id].p].filter((p, i, arr) => !i || distance(arr[i - 1], p) > 0.01)
+          const full = [...path, centres.get(a.id)].filter(
+            (p, i, arr) => !i || distance(arr[i - 1], p) > 0.01,
+          )
           links.set(k, { d: best, path: id < a.id ? full : reverse(full) })
         }
         continue
@@ -138,12 +146,16 @@ for (const [name, { stations, sections }] of groups) {
           q.set(e.b, { d: best + e.length, path: path.concat(e.path.slice(1)) })
     }
   }
+
+  pruneReversals(links)
   // Split branches into continuous chains for simulated trains.
   const adj = {},
+    tracks = {},
+    chains = [],
     unused = new Set(links.keys())
   for (const [k, { path }] of links) {
     const [a, b] = k.split('-')
-    edges[k] ??= path
+    tracks[k] = path
     ;(adj[a] ??= []).push(b)
     ;(adj[b] ??= []).push(a)
   }
@@ -157,13 +169,29 @@ for (const [name, { stations, sections }] of groups) {
       a = b
       b = next
     }
-    if (ids.length < 2) return
-    const label = n++ ? name + ' (' + n + ')' : name
-    lines[label] = ids
-    families[label] = name
+    if (ids.length > 1) chains.push(ids)
   }
   for (const [a, ns] of Object.entries(adj)) if (ns.length !== 2) for (const b of ns) follow(a, b)
   for (const k of unused) follow(...k.split('-'))
+  // The passenger interchange can be far from the actual platforms.
+  // Keep separate geometries when different lines serve the same pair.
+  alignTracks({ stops, edges: tracks, lines: chains })
+  for (const chain of chains)
+    for (const ids of splitAtReversals(chain, tracks)) {
+      const label = n++ ? name + ' (' + n + ')' : name
+      lines[label] = ids
+      families[label] = name
+    }
+  for (const [key, path] of Object.entries(tracks)) {
+    if (!edges[key]) edges[key] = path
+    else {
+      let i = 2
+      while (edges[key + '-' + i]) i++
+      const id = key + '-' + i
+      ;(variants[name] ??= {})[key] = id
+      edges[id] = path
+    }
+  }
 }
 const covered = new Set(Object.values(lines).flat())
 console.log(
@@ -175,4 +203,4 @@ console.log(
   new Set([...covered].map((i) => stops[i].pref)).size,
 )
 if (Object.keys(prefs).length !== 47 || covered.size < 8500) throw Error('Incomplete Japan network')
-fs.writeFileSync('public/japan.json', JSON.stringify({ prefs, stops, lines, edges, families }))
+fs.writeFileSync('public/japan.json', JSON.stringify({ prefs, stops, lines, edges, families, variants }))

@@ -443,3 +443,14 @@ intent ConsistOffset<i64>(index:0..19, cab:9000..30000, coach:9000..30000) -> 0.
 fn consistOffset implements ConsistOffset {
     return [index,cab,coach] = index==0 ? 0 : cab+(index-1)*coach;
 }
+
+// Tangent setback in millimetres. Adjacent rounded corners together
+// occupy at most 90% of a straight, even on densely sampled curves.
+intent RailSetback<i64>(shorter:0..100000000, requested:0..300000) -> 0..300000 {
+    uses [];
+    ensures result == (shorter*45/100<requested ? shorter*45/100 : requested);
+}
+fn railSetback implements RailSetback {
+    let cap [shorter] = shorter*45/100;
+    return [cap,requested] = cap<requested ? cap : requested;
+}

@@ -1,3 +1,4 @@
+import { alignTracks } from './alignment.mjs'
 import { downloadTimes } from './metro-times.mjs'
 import { toeiNetwork } from './toei-network.mjs'
 import { hsrStations, hsrLine } from '../src/hsr.js'
@@ -239,5 +240,7 @@ const fares = hsrStations.map(([, name], i) => {
 })
 writeFileSync(
   'public/network.json',
-  JSON.stringify({ stops, lines, edges, transfers: metro.transfers, interchange, fares, metroTimes }),
+  JSON.stringify(
+    alignTracks({ stops, lines, edges, transfers: metro.transfers, interchange, fares, metroTimes }),
+  ),
 )

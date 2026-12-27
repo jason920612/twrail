@@ -1,4 +1,4 @@
-import { distance } from './engine.js'
+import { atlasEdge, distance } from './engine.js'
 
 const hubs =
   '札幌 青森 盛岡 仙台 秋田 山形 福島 水戸 宇都宮 高崎 大宮 千葉 東京 横浜 新潟 富山 金沢 福井 甲府 長野 岐阜 静岡 名古屋 津 米原 京都 大阪 姫路 奈良 和歌山 鳥取 松江 岡山 広島 新山口 徳島 高松 松山 高知 博多 佐賀 長崎 熊本 大分 宮崎 鹿児島中央 那覇空港'.split(
@@ -22,7 +22,7 @@ export function atlasIndex(net, core) {
     for (let i = 1; i < ids.length; i++) {
       const a = ids[i - 1],
         b = ids[i],
-        key = [a, b].sort().join('-'),
+        key = atlasEdge(net, a, b, line),
         metres = lengths[key]
       const seconds = core.atlasRun(metres, +fast)
       ;(adj[a] ??= []).push({ b, line, family, seconds, metres, key })

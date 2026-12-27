@@ -150,7 +150,7 @@ function drawJourney() {
   view.journey(
     journey.legs.slice(journey.index).flatMap((l) => {
       const t = trips.find((t) => t.id === l.id)
-      return l.via.slice(1).map((s, i) => route(l.via[i], s, t?.coast).points)
+      return l.via.slice(1).map((s, i) => route(l.via[i], s, t?.coast, t?.line).points)
     }),
   )
 }
@@ -1122,9 +1122,13 @@ function plan() {
                     ? '<p>步行轉乘 ' + platformName(l.walkFrom) + ' → ' + platformName(l.origin) + '</p>'
                     : '') +
                   '<div class="path">' +
-                  esc(tokyo && l.line ? l.line : l.kind) +
-                  ' ' +
                   esc(l.trainLabel) +
+                  (l.kind === '高鐵'
+                    ? ''
+                    : ' · ' +
+                      esc(
+                        (tokyo || l.kind === '北捷') && l.line ? l.line.replace(/^都營 · /, '') : l.kind,
+                      )) +
                   '<p>' +
                   hh(l.start) +
                   ' ' +

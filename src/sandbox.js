@@ -54,7 +54,7 @@ export function world(name, net, trips, now, jp, preset, model = fresh()) {
   for (const key in rules) w.flags[key] = presets[preset].split(' ').includes(key)
   return w
 }
-export function addTrip(w, ids, start, route, operator = '自營') {
+export function addTrip(w, ids, start, route, operator = '自營', line) {
   if (ids.length < 2 || ids.some((s, i) => !w.net.stops[s] || ids[i - 1] === s)) return
   const prefix = operator === '自營' ? 'S' : 'A'
   w.sequence ??= w.trips.length
@@ -64,10 +64,10 @@ export function addTrip(w, ids, start, route, operator = '自營') {
   } while (w.trips.some((t) => t.id === id))
   let clock = Math.floor(start)
   const calls = ids.map((s, i) => {
-    if (i) clock += Math.ceil(route(ids[i - 1], s).len / 22) + 55
+    if (i) clock += Math.ceil(route(ids[i - 1], s, false, line).len / 22) + 55
     return [s, clock, clock + 25]
   })
-  const t = { calls, id, kind: '沙盒', operator, cars: 6, delay: 0 }
+  const t = { calls, id, kind: '沙盒', operator, line, cars: 6, delay: 0 }
   w.trips.push(t)
   return t
 }
@@ -100,7 +100,7 @@ export function positions(w, route, core, fraction = 0, simulation = false) {
     if (simulation) {
       const a = t.calls[c.i][0],
         b = t.calls[c.i + 1][0]
-      list.push({ t, a, b, d: c.d, path: route(a, b, t.coast) })
+      list.push({ t, a, b, d: c.d, path: route(a, b, t.coast, t.line) })
       continue
     }
     list.push(
@@ -108,7 +108,10 @@ export function positions(w, route, core, fraction = 0, simulation = false) {
         t,
         route,
         c.i,
-        Math.min(route(t.calls[c.i][0], t.calls[c.i + 1][0], t.coast).len, c.d + (c.speed * fraction) / 10),
+        Math.min(
+          route(t.calls[c.i][0], t.calls[c.i + 1][0], t.coast, t.line).len,
+          c.d + (c.speed * fraction) / 10,
+        ),
         c.speed / 10,
       ),
     )

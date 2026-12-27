@@ -4,6 +4,7 @@ import { trainLabel, trainIdentity, matchesTrain } from './train-identity.js'
 import { matchNumbers } from '../scripts/toei-numbers.mjs'
 
 test('published numbers retain leading zeroes and suffixes without network keys', () => {
+  assert.equal(trainLabel({ id: 123 }), '台鐵 123')
   assert.equal(trainLabel({ id: '123⁻' }), '台鐵 123（前日）')
   const hsr = { id: 'H0108', hsr: true }
   assert.equal(trainLabel(hsr), '台灣高鐵 0108')

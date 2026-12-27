@@ -111,7 +111,9 @@ export function plans(trains, from, to, now, route, core, walk = 300, robust = f
       if (!km) {
         km = [0]
         for (let i = 1; i < t.calls.length; i++)
-          km.push(km[i - 1] + (t.hsr ? 0 : route(t.calls[i - 1][0], t.calls[i][0], t.coast).len / 1000))
+          km.push(
+            km[i - 1] + (t.hsr ? 0 : route(t.calls[i - 1][0], t.calls[i][0], t.coast, t.line).len / 1000),
+          )
         distances.set(t, km)
       }
       for (const [index, [s, published]] of t.calls.entries()) {

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { atlasIndex, atlasTrips, atlasPlan } from './atlas.js'
-import { geometry, locate } from './engine.js'
+import { geometry, locate, distance } from './engine.js'
 import { corridors, japanPath, jpId, western } from './japan.js'
 import { fleet, referenceType } from './fleet.js'
 import { coach } from './coach.js'
@@ -17,8 +17,37 @@ test('Japan has connected station groups and usable demonstration trains in ever
   assert.equal(Object.keys(index.adj).length, Object.keys(n.stops).length)
   for (const [key, path] of Object.entries(n.edges)) {
     const [a, b] = key.split('-')
-    assert.deepEqual(path[0], n.stops[a].p)
-    assert.deepEqual(path.at(-1), n.stops[b].p)
+    for (const [id, point] of [
+      [a, path[0]],
+      [b, path.at(-1)],
+    ]) {
+      const station = n.stops[id]
+      assert.ok(
+        [station.p, ...(station.platforms || [])].some((p) => p[0] === point[0] && p[1] === point[1]),
+      )
+    }
+  }
+  for (const [line, ids] of Object.entries(n.lines)) {
+    for (let i = 1; i < ids.length; i++) {
+      const a = ids[i - 1],
+        b = ids[i]
+      const incoming = route(a, b, false, line)
+      const ref = index.adj[a].find((e) => e.b === b && e.line === line)
+      const track = n.edges[ref.key]
+      assert.deepEqual(incoming.points, a < b ? track : track.slice().reverse())
+      assert.deepEqual(route(b, a, false, line).points.at(-1), incoming.points[0])
+      if (ids[i + 1]) {
+        const next = route(b, ids[i + 1], false, line)
+        const stop = incoming.points.at(-1),
+          prev = incoming.points.at(-2),
+          following = next.points[1]
+        assert.deepEqual(stop, next.points[0])
+        assert.ok(
+          distance(prev, following) > Math.max(distance(prev, stop), distance(stop, following)),
+          line + ' ' + b,
+        )
+      }
+    }
   }
   for (let pref = 1; pref <= 47; pref++) {
     assert.equal(n.stops[index.hub[pref]].pref, pref)

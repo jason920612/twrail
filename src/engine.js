@@ -15,6 +15,10 @@ export const distance = (a, b) =>
   Math.hypot((a[0] - b[0]) * 111320 * Math.cos((a[1] * Math.PI) / 180), (a[1] - b[1]) * 111320)
 export const hh = (t) => new Date(((Math.floor(t) % 86400) + 86400) * 1000).toISOString().slice(11, 19)
 export const localTime = (ms, jp) => (ms / 1000 + (jp ? 9 : 8) * 3600) % 86400
+export function atlasEdge(net, a, b, line) {
+  const key = a < b ? a + '-' + b : b + '-' + a
+  return net.variants?.[net.families[line]]?.[key] ?? key
+}
 export function geometry(net) {
   const customVertices = new WeakSet()
   const adj = {},
@@ -25,15 +29,16 @@ export function geometry(net) {
     if (net.structures?.[k]) for (const p of path.slice(1, -1)) customVertices.add(p)
     let len = 0
     path.slice(1).forEach((p, i) => (len += distance(p, path[i])))
-    ;(adj[a] ??= []).push({ b, path, len })
-    ;(adj[b] ??= []).push({ b: a, path: path.slice().reverse(), len })
+    ;(adj[a] ??= []).push({ b, path, len, edge: k })
+    ;(adj[b] ??= []).push({ b: a, path: path.slice().reverse(), len, edge: k })
   }
-  function route(a, b, coast = false) {
-    const key = [a, b, coast].join()
+  function route(a, b, coast = false, line) {
+    const edge = net.families && atlasEdge(net, a, b, line)
+    const key = [a, b, coast, edge].join()
     if (cache.has(key)) return cache.get(key)
     // On nationwide station-to-station runs, use the actual direct
     // section even if a parallel line offers a shorter detour.
-    const direct = net.families && adj[a]?.find((e) => e.b === b)
+    const direct = net.families && (adj[a]?.find((e) => e.edge === edge) ?? adj[a]?.find((e) => e.b === b))
     const queue = new Map([[a, 0]]),
       prev = {},
       done = new Set()
@@ -62,7 +67,8 @@ export function geometry(net) {
       sections = []
     while (prev[p]) {
       const { path, u } = prev[p]
-      points = path.slice(0, -1).concat(points)
+      // A shared station pin may be on a different line than this platform.
+      points = sections.length ? path.slice(0, -1).concat(points) : path.slice()
       sections.unshift(u + '-' + p)
       p = u
     }
@@ -280,7 +286,7 @@ export function locate(t, now, route, core) {
   while (i < c.length - 2 && now >= c[i + 1][1]) i++
   const [a, , dep] = c[i],
     [b, arr] = c[i + 1],
-    path = route(a, b, t.coast)
+    path = route(a, b, t.coast, t.line)
   if (anchor && anchor.index === c.length - 1 && now < arr)
     return { ...pose(t, route, i, path.len, 0), anchored: true }
   if (anchor && i === anchor.index) {
@@ -319,20 +325,20 @@ export function locate(t, now, route, core) {
 export function pose(t, route, i, d, speed) {
   const [a] = t.calls[i],
     [b] = t.calls[i + 1],
-    path = route(a, b, t.coast)
+    path = route(a, b, t.coast, t.line)
   function sample(offset) {
     let j = i,
       p = path,
       x = d + offset
     while (x < 0 && j > 0) {
       j--
-      p = route(t.calls[j][0], t.calls[j + 1][0], t.coast)
+      p = route(t.calls[j][0], t.calls[j + 1][0], t.coast, t.line)
       x += p.len
     }
     while (x > p.len && j < t.calls.length - 2) {
       x -= p.len
       j++
-      p = route(t.calls[j][0], t.calls[j + 1][0], t.coast)
+      p = route(t.calls[j][0], t.calls[j + 1][0], t.coast, t.line)
     }
     if (x < 0 && p.len > 0) {
       const near = point(p, Math.min(20, p.len))
