@@ -1,0 +1,95 @@
+intent Progress<i64>(elapsed:0..90000, duration:1..90000) -> -1000000000000..1000000000000 {
+    uses [];
+    ensures result == (elapsed>=duration ? 10000 : elapsed*10000/duration);
+}
+fn progress implements Progress {
+    return [elapsed, duration] = elapsed>=duration ? 10000 : elapsed*10000/duration;
+}
+
+intent Motion<i64>(t:0..10000) -> -1000000000000..1000000000000 {
+    uses [];
+    ensures result == (t<1500 ? t*t/2550 : t>8500 ? 10000-(10000-t)*(10000-t)/2550 : (t-750)*10000/8500);
+}
+fn motion implements Motion {
+    return [t] = t<1500 ? t*t/2550 : t>8500 ? 10000-(10000-t)*(10000-t)/2550 : (t-750)*10000/8500;
+}
+
+intent Learn<i64>(estimate:0..14400, observed:0..14400, weight:1..32) -> -1000000000000..1000000000000 {
+    uses [];
+    ensures result == ((estimate*weight+observed+weight/2)/(weight+1));
+}
+fn learn implements Learn {
+    return [estimate, observed, weight] = (estimate*weight+observed+weight/2)/(weight+1);
+}
+
+intent Forecast<i64>(base:1..14400, typical:0..14400, samples:0..100, held:0..14400) -> -1000000000000..1000000000000 {
+    uses [];
+    ensures result == ((base*3+typical*samples)/(3+samples)+held);
+}
+fn forecast implements Forecast {
+    return [base, typical, samples, held] = (base*3+typical*samples)/(3+samples)+held;
+}
+
+intent Braking<i64>(speed:0..1400, decel:1..50) -> -1000000000000..1000000000000 {
+    uses [];
+    ensures result == (speed*speed/(20*decel));
+}
+fn braking implements Braking {
+    return [speed, decel] = speed*speed/(20*decel);
+}
+
+intent Drive<i64>(speed:0..1400, power:0..50, brake:0..50, limit:1..1400) -> -1000000000000..1000000000000 {
+    uses [];
+    ensures result == (speed+power<=brake ? 0 : speed+power-brake>limit ? limit : speed+power-brake);
+}
+fn drive implements Drive {
+    return [speed, power, brake, limit] = speed+power<=brake ? 0 : speed+power-brake>limit ? limit : speed+power-brake;
+}
+
+intent Transfer<i64>(slack:0..86400, walk:0..3600, uncertainty:1..3600) -> -1000000000000..1000000000000 {
+    uses [];
+    ensures result == (slack<walk ? 0 : slack>=walk+uncertainty ? 100 : (slack-walk)*100/uncertainty);
+}
+fn transfer implements Transfer {
+    return [slack, walk, uncertainty] = slack<walk ? 0 : slack>=walk+uncertainty ? 100 : (slack-walk)*100/uncertainty;
+}
+
+intent Demand<i64>(people:0..50000, fare:0..5000, wait:0..86400, crowd:0..100) -> -1000000000000..1000000000000 {
+    uses [];
+    ensures result == (people*1000/(1000+fare+wait/3+crowd*4));
+}
+fn demand implements Demand {
+    return [people, fare, wait, crowd] = people*1000/(1000+fare+wait/3+crowd*4);
+}
+
+intent Dispatch<i64>(late:0..86400, people:0..50000, wait:0..86400, goal:0..4) -> -1000000000000..1000000000000 {
+    uses [];
+    ensures result == (goal==0 ? late : goal==1 ? 1 : goal==2 ? people*wait : goal==3 ? people*late : 86400-wait);
+}
+fn dispatch implements Dispatch {
+    return [late, people, wait, goal] = goal==0 ? late : goal==1 ? 1 : goal==2 ? people*wait : goal==3 ? people*late : 86400-wait;
+}
+
+intent Cost<i64>(cars:1..30, meters:0..5000000, wear:0..100) -> -1000000000000..1000000000000 {
+    uses [];
+    ensures result == (cars*meters*(100+wear)/100000);
+}
+fn cost implements Cost {
+    return [cars, meters, wear] = cars*meters*(100+wear)/100000;
+}
+
+intent Headway<i64>(arrival:0..500000, clear:0..500000, gap:0..3600) -> -1000000000000..1000000000000 {
+    uses [];
+    ensures result == (arrival>clear+gap ? arrival : clear+gap);
+}
+fn headway implements Headway {
+    return [arrival, clear, gap] = arrival>clear+gap ? arrival : clear+gap;
+}
+
+intent Error<i64>(actual:0..86400, predicted:0..86400) -> -1000000000000..1000000000000 {
+    uses [];
+    ensures result == (actual>=predicted ? actual-predicted : predicted-actual);
+}
+fn error implements Error {
+    return [actual, predicted] = actual>=predicted ? actual-predicted : predicted-actual;
+}

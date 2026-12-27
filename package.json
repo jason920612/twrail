@@ -1,0 +1,33 @@
+{
+  "name": "twrail",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "test": "node --test",
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "core": "node scripts/core.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jason920612/twrail.git"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/jason920612/twrail/issues"
+  },
+  "homepage": "https://github.com/jason920612/twrail#readme",
+  "dependencies": {
+    "lucide": "^1.96.0",
+    "maplibre-gl": "^5.24.2",
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@mapbox/vector-tile": "^2.0.5",
+    "pbf": "^4.0.2",
+    "playwright-core": "^1.66.1",
+    "vite": "^8.4.6"
+  }
+}
