@@ -1164,7 +1164,9 @@ function telemetry() {
     !w && v.t.quantized?.dwellCuts
       ? v.t.calls.findIndex((call, i) => i >= v.i && call[2] >= now && v.t.quantized.dwellCuts[i])
       : -1
-  const locked = audit?.locked?.[predictionKey(v.t, v.i + 1, audit.day)]
+  const key = audit && predictionKey(v.t, v.i + 1, audit.day)
+  const locked = audit?.locked?.[key]
+  const near = audit?.revisions?.[key]
   $('#telemetry').innerHTML =
     stats(
       stat('推估 km/h', Math.round(v.speed * 3.6)),
@@ -1179,6 +1181,9 @@ function telemetry() {
         ' · 預估到站 ' +
         hh(localTime(locked[1], jp)) +
         '</p>'
+      : '') +
+    (near
+      ? '<p>進站前再估 ' + hh(localTime(near[0], jp)) + ' · 預估到站 ' + hh(localTime(near[1], jp)) + '</p>'
       : '') +
     (!w && v.anchored
       ? '<small>位置依 ' + name(v.t.quantized.station) + ' 的站點回報校正 · 非實測到站時間</small>'
@@ -1482,6 +1487,7 @@ function checkRide() {
           group(name(active.station), rideLabels[result.verdict]) +
           group('偵測停車區間', stamp(signal.left) + ' – ' + stamp(signal.right)) +
           group('可能絕對偏差', range(result)) +
+          (result.near ? group('進站前再估偏差', range(result.near)) : '') +
           (result.bounded ? group('限幅校正試算偏差', range(result.bounded)) : '') +
           (result.trial ? group('前站校正試算偏差', range(result.trial)) : '')
         status.textContent = done ? '已停止定位。' : '繼續核對下一站…'
@@ -1495,6 +1501,7 @@ function checkRide() {
           if (next?.key === item.key) return next
         }
       },
+      (key) => (live && !w && region === rideRegion() ? data.precision?.revisions?.[key] : undefined),
     )
   }
 }
@@ -2482,6 +2489,15 @@ function lockedMinuteCard(m) {
       group('其中回報區間下限距鎖定不足 1 分鐘', m.short + ' 站次') +
       group('區間外偏差 · 班表 → 鎖定預測', pair(mean(m.base), mean(m.frozen)) + ' 秒') +
       group('超出 15 秒 · 偏早 / 偏晚', m.frozen.early + ' / ' + m.frozen.late + ' 站次') +
+      (m.near?.n
+        ? group('進站前再估 · 配對 / 有變動', m.near.n + ' / ' + m.near.changed + ' 站次') +
+          group(
+            '區間外偏差 · 首次 → 再估',
+            pair((m.near.frozen.gap / m.near.n).toFixed(1), (m.near.trial.gap / m.near.n).toFixed(1)) +
+              ' 秒',
+          ) +
+          group('超出區間逾 15 秒', pair(m.near.frozen.miss, m.near.trial.miss) + ' 站次')
+        : '') +
       (b
         ? '<details><summary>限幅校正 · 不調整乘車建議</summary>' +
           group('回放調整', b.changed + ' 站次') +
@@ -2509,6 +2525,7 @@ function precisionCard() {
   const p = data.precision
   const rides = [...rideChecks.values()].filter((x) => x.region === rideRegion())
   const paired = rides.filter((x) => x.trial)
+  const revised = rides.filter((x) => x.near)
   const bounded = rides.filter((x) => x.bounded)
   const device = card(
     '<h3>車上定位 · 本分頁</h3>' +
@@ -2523,6 +2540,17 @@ function precisionCard() {
                 paired.filter((x) => x.verdict === 'inside').length +
                   ' → ' +
                   paired.filter((x) => x.trial.verdict === 'inside').length +
+                  ' 筆',
+              )
+            : '') +
+          (revised.length
+            ? group(
+                '區間全在 15 秒內 · 首次 → 再估',
+                revised.filter((x) => x.verdict === 'inside').length +
+                  ' → ' +
+                  revised.filter((x) => x.near.verdict === 'inside').length +
+                  ' / ' +
+                  revised.length +
                   ' 筆',
               )
             : '') +
@@ -2547,6 +2575,22 @@ function precisionCard() {
         group('實測達標率', p.n ? ((100 * p.hits) / p.n).toFixed(1) + '%' : '尚無秒級實測') +
         group('達標 / 可核對', p.hits + ' / ' + p.n) +
         group('等待到站 / 缺實測', p.pending + ' / ' + p.overdue) +
+        (p.near
+          ? group('進站前再估 · 等待實測', p.near.waiting + ' 筆') +
+            (p.near.n
+              ? group('配對 / 有變動', p.near.n + ' / ' + p.near.changed + ' 筆') +
+                group('15 秒內 · 首次 → 再估', p.near.baseHits + ' → ' + p.near.hits + ' 筆') +
+                group(
+                  '平均絕對誤差 · 首次 → 再估',
+                  (p.near.baseError / p.near.n / 1000).toFixed(1) +
+                    ' → ' +
+                    (p.near.error / p.near.n / 1000).toFixed(1) +
+                    ' 秒',
+                )
+              : '') +
+            (p.near.late ? group('再估時已到站 · 排除', p.near.late + ' 筆') : '') +
+            '<p>距首次預估到站還有 30 至 105 秒時，另存一次最新預測。只比較兩次都在實際到站前發布的同一批站次。</p>'
+          : '') +
         (p.paired?.n
           ? group(
               '限幅調整 · 實測達標 / 核對',

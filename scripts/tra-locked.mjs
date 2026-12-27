@@ -94,7 +94,15 @@ export function lockedMinutes(audit, day, trips, snaps, core, route) {
         Math.abs(predicted - row.delay * 60) > 19970
       )
         continue
+      const near = lock.near
+      const revised = (near?.expected - label) / 1000
+      const valid =
+        near?.issued > lock.issued &&
+        near.issued < Math.min(snap.at, label - 30000) &&
+        Number.isInteger(revised) &&
+        Math.abs(revised) <= 20000
       pairs.push({
+        revised: valid ? revised : undefined,
         issued: lock.issued,
         short: label - 30000 < lock.issued + 60000,
         available,
@@ -118,6 +126,7 @@ export function lockedMinutes(audit, day, trips, snaps, core, route) {
     forward: { n: 0, changed: 0, frozen: stats(), trial: stats() },
   }
   const result = {
+    near: { n: 0, changed: 0, frozen: stats(), trial: stats() },
     until,
     n: pairs.length,
     short: pairs.filter((x) => x.short).length,
@@ -149,6 +158,12 @@ export function lockedMinutes(audit, day, trips, snaps, core, route) {
     }
   }
   for (const x of pairs.sort((a, b) => a.issued - b.issued)) {
+    if (x.revised != null) {
+      result.near.n++
+      result.near.changed += +(x.revised !== x.delta)
+      add(result.near.frozen, x.delta, core)
+      add(result.near.trial, x.revised, core)
+    }
     learnBefore(x.issued)
     const shift = select(groups[x.band])
     result.changed += +(shift !== 0)

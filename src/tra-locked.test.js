@@ -181,3 +181,90 @@ test('Minute, device and independent evidence use the same frozen offset without
   assert.equal(actual.paired.trialError, 20000)
   assert.deepEqual(lockedMinutes(audit, day, [schedule], snaps, core).bounded.forward, f)
 })
+
+test('Near-stop comparisons freeze once by original ETA, count unchanged estimates and exclude late releases', () => {
+  const audit = newAudit()
+  const trips = ['1', '2', '3', '4', '5'].map((id) => trip(id))
+  const publish = (s, list = trips) => lockPredictions(audit, list, at(s), midnight, day)
+  const key = (id) => day + '|' + id + '|B'
+  publish(0)
+  trips[0].calls[1][1] = 165
+  publish(14)
+  assert.equal(audit.pending[key(1)].near, undefined)
+  publish(15, trips.slice(0, 2))
+  trips[0].calls[1][1] = 180
+  publish(90, trips.slice(0, 3))
+  publish(90, [{ ...trips[3], observed: 'B' }])
+  publish(91)
+  const view = liveAudit(audit, at(91), day)
+  assert.deepEqual(view.locked[key(1)], [at(0), at(120)])
+  assert.deepEqual(view.revisions[key(1)], [at(15), at(165)])
+  assert.deepEqual(view.revisions[key(3)], [at(90), at(120)])
+  assert.equal(view.revisions[key(4)], undefined)
+  assert.equal(view.revisions[key(5)], undefined)
+  const events = [180, 105, 90].map((seconds, i) => ({
+    day,
+    train: String(i + 1),
+    station: 'B',
+    actualMs: at(seconds),
+    type: 'arrival',
+    precisionMs: 500,
+    source: 'fixture',
+  }))
+  evaluate(audit, events, at(200), core)
+  evaluate(audit, events, at(200), core)
+  const result = liveAudit(audit, at(200), day)
+  assert.equal(result.n, 3)
+  assert.equal(result.hits, 1)
+  assert.deepEqual(result.near, {
+    waiting: 0,
+    late: 1,
+    n: 2,
+    changed: 1,
+    baseHits: 1,
+    hits: 2,
+    baseError: 75000,
+    error: 30000,
+  })
+  assert.equal(audit.bias['區間|B'].n, 3)
+})
+
+test('Minute comparisons exclude near estimates issued at the report or its earliest possible arrival', () => {
+  const audit = newAudit(),
+    trips = ['1', '2', '3'].map((id) => trip(id))
+  lockPredictions(audit, trips, at(0), midnight, day)
+  const revised = trips.map((t) => trip(t.id, 60))
+  lockPredictions(audit, revised, at(90), midnight, day)
+  const m = lockedMinutes(
+    audit,
+    day,
+    trips,
+    [
+      { at: at(90), rows: [row('1')] },
+      { at: at(200), rows: [{ ...row('2'), delay: 0 }, row('3')] },
+    ],
+    core,
+  )
+  assert.equal(m.n, 3)
+  assert.equal(m.near.n, 1)
+  assert.equal(m.near.changed, 1)
+  assert.equal(m.near.frozen.miss, 1)
+  assert.equal(m.near.trial.miss, 0)
+  assert.equal(audit.history.length, 0)
+})
+
+test('On-board comparison uses a revision only if issued before the entire stop interval', () => {
+  const target = { issued: at(0), expected: at(200) }
+  const stop = { left: at(230), right: at(231) }
+  const check = (revision) => compareStop(target, stop, core, revision)
+  assert.equal(check([at(100), at(216)]).near.verdict, 'inside')
+  assert.equal(check([at(100), at(215)]).near.verdict, 'uncertain')
+  assert.equal(check([at(100), at(216)]).verdict, 'outside')
+  assert.equal(check([at(99), at(216)]).near.verdict, 'inside')
+  assert.equal(check([at(94), at(216)]).near, undefined)
+  assert.equal(check([at(100), at(100)]).near, undefined)
+  assert.equal(
+    compareStop(target, { left: at(160), right: at(161) }, core, [at(160), at(165)]).near,
+    undefined,
+  )
+})

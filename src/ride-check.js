@@ -118,7 +118,7 @@ function compareWindow(expected, issued, left, right, core) {
     verdict: core.onTarget(high) ? 'inside' : !core.onTarget(low) ? 'outside' : 'uncertain',
   }
 }
-export function compareStop(target, stop, core) {
+export function compareStop(target, stop, core, revision) {
   const { issued, expected } = target
   const { left, right } = stop
   if (
@@ -134,6 +134,18 @@ export function compareStop(target, stop, core) {
   const result = compareWindow(expected, issued, left, right, core)
   if (Number.isInteger(target.bounded) && target.bounded > 0 && target.bounded <= 30)
     result.bounded = compareWindow(expected + target.bounded * 1000, issued, left, right, core)
+  if (Array.isArray(revision) && revision.length === 2 && revision.every(Number.isSafeInteger)) {
+    const [when, eta] = revision
+    if (
+      when > issued &&
+      when < left &&
+      expected - when >= 30000 &&
+      expected - when <= 105000 &&
+      eta > when &&
+      eta - when <= 86400000
+    )
+      result.near = compareWindow(eta, when, left, right, core)
+  }
   const trial = target.trial
   if (trial && left - trial.issued >= 30000)
     result.trial = compareWindow(trial.expected, trial.issued, left, right, core)
@@ -141,7 +153,7 @@ export function compareStop(target, stop, core) {
 }
 
 // Browser only. Neither position samples nor timing results leave this tab.
-export function watchRide(geo, target, core, display, record, next) {
+export function watchRide(geo, target, core, display, record, next, getRevision) {
   let detect = stopDetector(target.target, target.neighbours, Date.now())
   let waiting, previous, interval
   const deadline = Date.now() + 600000
@@ -176,7 +188,7 @@ export function watchRide(geo, target, core, display, record, next) {
         const signal = detect(fix, now)
         if (!signal) return
         if (signal.message) return display(signal.message, false, target)
-        const result = compareStop(target, signal, core)
+        const result = compareStop(target, signal, core, getRevision?.(target.key))
         if (!result) return end('時間資料不足，已停止定位。')
         waiting = next?.()
         previous = target

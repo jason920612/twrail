@@ -32,14 +32,29 @@ export function predictionKey(t, i, day) {
 export function liveAudit(audit, now, day) {
   const locked = {}
   const bounded = {}
+  const revisions = {}
+  const near = { waiting: 0, late: 0, n: 0, changed: 0, baseHits: 0, hits: 0, baseError: 0, error: 0 }
   for (const [key, f] of Object.entries(audit.pending)) {
+    if (f.near?.issued <= now) near.waiting++
     if (f.expected >= now - 300000 && f.issued <= now) {
       locked[key] = [f.issued, f.expected]
+      if (f.near?.issued <= now) revisions[key] = [f.near.issued, f.near.expected]
       if (f.traBound > 0) bounded[key] = f.traBound
     }
   }
   const paired = { n: 0, base: 0, trial: 0, baseLate: 0, trialLate: 0, error: 0, trialError: 0 }
   for (const h of audit.history) {
+    if (h.near) {
+      if (h.near.issued >= h.actual) near.late++
+      else {
+        near.n++
+        near.changed += +(h.near.expected !== h.expected)
+        near.baseHits += +h.ok
+        near.hits += +h.near.ok
+        near.baseError += h.error
+        near.error += h.near.error
+      }
+    }
     if (!(h.traBound > 0)) continue
     const base = h.expected - h.actual,
       trial = base + h.traBound * 1000
@@ -51,7 +66,7 @@ export function liveAudit(audit, now, day) {
     paired.error += Math.abs(base)
     paired.trialError += Math.abs(trial)
   }
-  return { ...summary(audit, now), day, locked, bounded, paired }
+  return { ...summary(audit, now), day, locked, bounded, paired, revisions, near }
 }
 export function traValidation(audit) {
   const recent = audit.history.filter((h) => !h.id.split('|')[1].startsWith('H')).slice(-50)
@@ -71,10 +86,21 @@ export function lockPredictions(audit, trips, issued, midnight, day, shadow) {
       const [station, arrival] = times[i]
       const expected = midnight + arrival * 1000
       const lead = expected - issued
-      if (!Number.isSafeInteger(expected) || lead < 60000 || lead > 300000) continue
+      if (!Number.isSafeInteger(expected)) continue
+      // The original clock determines the checkpoint even if the new
+      // estimate has shifted outside the initial lock window.
+      if (lead <= 0 || lead > 86400000) continue
       const sequence = t.toei ? t.calls[i][3] : undefined
       const id = predictionKey(t, i, day)
-      if (!id || audit.seen[id] || audit.pending[id]) continue
+      if (!id || audit.seen[id]) continue
+      const first = audit.pending[id]
+      if (first) {
+        const remaining = first.expected - issued
+        if (!first.near && issued > first.issued && remaining >= 30000 && remaining <= 105000)
+          first.near = { issued, expected }
+        continue
+      }
+      if (lead < 60000 || lead > 300000) continue
       const group = biasGroup(t, station)
       audit.pending[id] = { issued, expected, group, correction: t.adjustments?.[sequence ?? station] || 0 }
       const trial = shadow?.(t, i, arrival)
@@ -106,7 +132,13 @@ export function evaluate(audit, events, now, core) {
     const diff = e.actualMs - f.expected
     const error = Math.abs(diff)
     const ok = core.onTarget(error) === 1
+    const near = f.near && { ...f.near }
+    if (near && near.issued < e.actualMs) {
+      near.error = Math.abs(near.expected - e.actualMs)
+      near.ok = near.error <= 86400000 && core.onTarget(near.error) === 1
+    }
     audit.history.push({
+      ...(near ? { near } : {}),
       id,
       issued: f.issued,
       expected: f.expected,
