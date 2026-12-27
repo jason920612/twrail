@@ -10,11 +10,13 @@ export const distance = (a, b) =>
 export const hh = (t) => new Date(((Math.floor(t) % 86400) + 86400) * 1000).toISOString().slice(11, 19)
 export const localTime = (ms, jp) => (ms / 1000 + (jp ? 9 : 8) * 3600) % 86400
 export function geometry(net) {
+  const customVertices = new WeakSet()
   const adj = {},
     cache = new Map()
   for (const k in net.edges) {
     const [a, b] = k.split('-'),
       path = net.edges[k]
+    if (net.structures?.[k]) for (const p of path.slice(1, -1)) customVertices.add(p)
     let len = 0
     path.slice(1).forEach((p, i) => (len += distance(p, path[i])))
     ;(adj[a] ??= []).push({ b, path, len })
@@ -57,7 +59,10 @@ export function geometry(net) {
     if (p !== a) points.unshift(net.stops[a].p)
     const arc = [0]
     for (let i = 1; i < points.length; i++) arc.push(arc[i - 1] + distance(points[i - 1], points[i]))
-    const path = { points, arc, len: arc.at(-1), sections }
+    const custom = sections.some(
+      (k) => net.structures?.[k] || net.structures?.[k.split('-').reverse().join('-')],
+    )
+    const path = { points, arc, len: arc.at(-1), sections, custom, customVertices }
     cache.set(key, path)
     return path
   }

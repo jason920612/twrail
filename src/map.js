@@ -85,6 +85,7 @@ export function createMap(click) {
         rails: { type: 'geojson', data: geo([]) },
         stops: { type: 'geojson', data: geo([]) },
         journey: { type: 'geojson', data: geo([]) },
+        draft: { type: 'geojson', data: geo([]) },
         selected: { type: 'geojson', data: geo([]) },
       },
       layers: [
@@ -112,6 +113,25 @@ export function createMap(click) {
           type: 'line',
           source: 'selected',
           paint: { 'line-color': '#fff7d3', 'line-width': 4, 'line-dasharray': [2, 1] },
+        },
+        {
+          id: 'survey',
+          type: 'line',
+          source: 'draft',
+          filter: ['==', '$type', 'LineString'],
+          paint: { 'line-width': 5, 'line-color': '#efb64b', 'line-dasharray': [2, 1] },
+        },
+        {
+          id: 'pins',
+          type: 'circle',
+          source: 'draft',
+          filter: ['==', '$type', 'Point'],
+          paint: {
+            'circle-radius': 6,
+            'circle-color': '#efb64b',
+            'circle-stroke-color': '#ffffff',
+            'circle-stroke-width': 2,
+          },
         },
         {
           id: 'station',
@@ -237,6 +257,17 @@ export function createMap(click) {
   })
   return {
     map,
+    preview(path, points) {
+      if (!ready) return
+      map
+        .getSource('draft')
+        .setData(
+          geo([
+            ...(path?.length > 1 ? [feature('LineString', path)] : []),
+            ...points.map((p) => feature('Point', p)),
+          ]),
+        )
+    },
     journey(paths) {
       if (!ready) return
       map.getSource('journey').setData(geo(paths.map((p) => feature('LineString', p))))

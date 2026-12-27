@@ -1,5 +1,6 @@
+import { buildTrack, curveLimit } from './construction.js'
 import { refreshDemand, dispatchCompany, boardPassengers, settle } from './operator.js'
-import { clamp, locate, pose, distance } from './engine.js'
+import { clamp, locate, pose } from './engine.js'
 import { fresh, observe } from './model.js'
 export const rules = {
   physics: '列車物理',
@@ -67,21 +68,7 @@ export function addTrip(w, ids, start, route, operator = '自營') {
   return t
 }
 export function addTrack(w, from, p, name, type) {
-  if (!w.flags.build || !name || !w.net.stops[from] || distance(p, w.net.stops[from].p) < 50) return false
-  const price = Math.ceil(distance(p, w.net.stops[from].p) * (type === '地面' ? 100 : 200))
-  if (w.flags.funds && w.balance < price) return false
-  const id = 'X' + Object.keys(w.net.stops).length
-  w.net.stops[id] = { name, p }
-  const start = w.net.stops[from].p,
-    steps = Math.ceil(distance(start, p) / 80)
-  w.net.edges[from + '-' + id] = Array.from({ length: steps + 1 }, (_, i) =>
-    start.map((v, k) => v + ((p[k] - v) * i) / steps),
-  )
-  ;(w.net.structures ??= {})[from + '-' + id] = type
-  w.net.lines[type + ' · ' + id] = [from, id]
-  w.balance -= price
-  w.cost += price
-  return id
+  return buildTrack(w, { from, name, type, points: [p] })
 }
 export function positions(w, route, core, fraction = 0, simulation = false) {
   const list = []
@@ -165,7 +152,9 @@ export function step(w, route, core) {
       (!flags.ai && !c.manual && !c.go && c.d === 0)
     const left = path.len - c.d,
       approach = flags.signals && reserved.has(stationKey)
-    const limit = speedLimit(w, t, c)
+    const maximum = speedLimit(w, t, c)
+    const limit = flags.physics ? curveLimit(path, c.d, maximum, core) : maximum
+    c.curve = limit < maximum ? limit : 0
     c.blocked = block
     c.approach = approach
     const braking = core.braking(clamp(c.speed, 0, 1400), 10)
@@ -175,11 +164,13 @@ export function step(w, route, core) {
     const target = Math.min(limit, Math.ceil((path.len * 10) / Math.max(1, plan - 30)))
     const slowing = braking + c.speed / 10 >= left
     const brake =
-      stop || (approach && left < 100 + braking) ? 15 : Math.max(slowing ? 10 : 0, c.manual ? c.brake : 0)
+      stop || (approach && left < 100 + braking)
+        ? 15
+        : Math.max(slowing ? 10 : 0, c.speed > limit ? 10 : 0, c.manual ? c.brake : 0)
     const power = brake ? 0 : c.manual ? c.power : c.speed < target ? 8 : 0
     c.command = brake ? '煞車 B' + brake : power ? '動力 P' + power : '惰行'
     c.speed = flags.physics
-      ? core.drive(clamp(c.speed, 0, 1400), power, brake, limit)
+      ? core.drive(clamp(c.speed, 0, 1400), power, brake, clamp(c.speed - 15, limit, 1400))
       : brake
         ? 0
         : c.manual

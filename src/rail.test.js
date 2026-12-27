@@ -523,3 +523,34 @@ test('repeated departures cross midnight and reject disconnected track', () => {
   assert.ok(runs.every((t) => w.cars[t.id].done))
   assert.equal(w.balance, 10000000 + w.income - w.cost)
 })
+import { buildTrack, previewTrack, curveLimit } from './construction.js'
+test('survey is reversible, charges the curved distance and connects existing stations in both directions', () => {
+  const w = world('survey', net, [], 0, false, '鐵路經營')
+  const a = addTrack(w, '1000', [121.52, 25.06], 'A', '地面')
+  const b = addTrack(w, '1000', [121.54, 25.05], 'B', '地面')
+  const draft = { from: a, to: b, type: '高架', points: [[121.54, 25.06]] }
+  const before = w.balance
+  const quote = previewTrack(w, draft)
+  assert.ok(quote.path.length > 20 && quote.metres > 2500)
+  assert.equal(w.balance, before)
+  w.balance = 0
+  assert.equal(buildTrack(w, draft), false)
+  assert.ok(!w.net.edges[a + '-' + b])
+  w.balance = before
+  assert.equal(buildTrack(w, draft), b)
+  assert.equal(w.balance, before - quote.price)
+  assert.equal(buildTrack(w, { ...draft, from: b, to: a }), false)
+  assert.equal(w.balance, before - quote.price)
+  const r = geometry(w.net),
+    forward = r(a, b),
+    reverse = r(b, a)
+  assert.ok(Math.abs(forward.len - quote.metres) < 0.01)
+  assert.ok(Math.abs(reverse.len - forward.len) < 0.01)
+  assert.ok(forward.custom && reverse.custom)
+  const limits = forward.arc.map((d) => curveLimit(forward, d, 340, core))
+  assert.equal(limits[0], 340)
+  assert.ok(Math.min(...limits) < 200)
+  assert.equal(limits.at(-1), 340)
+  assert.ok(limits.some((v, i) => i && v < 340 && v > limits[i + 1]))
+  assert.equal(curveLimit(route('1000', '1010'), 0, 340, core), 340)
+})

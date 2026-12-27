@@ -50,13 +50,13 @@ export function cockpit(mode, w, v, core, net) {
     }
    </div>`
   }
-  const max = c ? speedLimit(w, v.t, c) * 0.36 : v.t.hsr ? 300 : v.t.metro ? 80 : 150
+  const max = c ? (c.curve || speedLimit(w, v.t, c)) * 0.36 : v.t.hsr ? 300 : v.t.metro ? 80 : 150
   const left = Math.max(0, v.path.len - v.d)
   const speed = Math.min(1400, Math.round(v.speed * 10))
   const brake = core.braking(speed, 10)
   const hold = c && Math.max(0, c.hold - w.now)
   const red = c && (c.blocked || (c.d === 0 && w.red.includes(v.a)) || w.closed.includes(v.b))
-  const warning = left < brake + 100 || c?.approach
+  const warning = left < brake + 100 || c?.approach || c?.curve
   set('cab-id', v.t.kind + ' ' + v.t.id)
   set('cab-route', net.stops[v.a].name + ' → ' + net.stops[v.b].name)
   set('cab-speed', Math.round(v.speed * 3.6))
@@ -64,7 +64,7 @@ export function cockpit(mode, w, v, core, net) {
   set('cab-braking', brake + ' m')
   set('cab-signal', !c ? '推估視角' : red ? '● 停車' : warning ? '● 減速' : '● 通行')
   el('cab-signal').style.color = !c ? '#acc8dc' : red ? '#ff8161' : warning ? '#ffcd55' : '#68ebbe'
-  set('cab-limit', c ? '限速 ' + Math.round(max) : '無實際號誌')
+  set('cab-limit', c ? (c.curve ? '彎道 ' : '限速 ') + Math.round(max) : '無實際號誌')
   set('cab-status', c ? (c.manual ? '手動駕駛' : '自動駕駛') : '班次狀態')
   set(
     'cab-power',

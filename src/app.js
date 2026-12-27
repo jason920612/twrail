@@ -1,3 +1,4 @@
+import { previewTrack, buildTrack } from './construction.js'
 import { savedNames, saveWorld, readWorld } from './saves.js'
 import { market, account } from './operator.js'
 import { useGrowth } from './quantized.js'
@@ -27,7 +28,7 @@ import {
 } from 'lucide'
 import { createMap, color } from './map.js'
 import { geometry, locate, buildTrips, plans, hh, localTime, clamp, distance } from './engine.js'
-import { world, positions, step, timetable, addTrack, presets, rules } from './sandbox.js'
+import { world, positions, step, timetable, presets, rules } from './sandbox.js'
 const $ = (s) => document.querySelector(s)
 const ico = (i, size = 18) => createElement(i, { width: size, height: size }).outerHTML
 const esc = (x) =>
@@ -175,23 +176,77 @@ function showTrip() {
     btn('untrack', ico(X), 'plain')
 }
 const view = createMap((type, id) => {
+  if (pending && w) {
+    if (type === 'ground') {
+      if (pending.quick) {
+        pending.points = [id]
+        finishDraft()
+        return
+      }
+      pending.points.push(id)
+    }
+    if (type === 'station' && !pending.quick) pending.to = id
+    showDraft()
+    return
+  }
   if (type === 'train') pick(id)
   if (type === 'station') {
     station = id
     openTab(2)
     clear()
   }
-  if (type === 'ground' && pending && w) {
-    const s = addTrack(w, pending.from, id, pending.name, pending.type)
-    if (s) {
-      setNet(w.net)
-      station = s
-      toast('新車站已加入路網')
-      openTab(2)
-    } else toast('請確認資金、站距與自由建設規則')
-    pending = null
-  }
 })
+function cancelDraft() {
+  pending = null
+  view.preview([], [])
+  $('#construction').hidden = true
+  document.body.classList.remove('drawing')
+}
+function showDraft() {
+  const { points, to, from, type, quick } = pending
+  const preview = previewTrack(w, pending)
+  const vertices = [net.stops[from].p, ...points, ...(to ? [net.stops[to].p] : [])]
+  view.preview(preview.path || vertices, vertices)
+  const el = $('#construction')
+  el.hidden = false
+  document.body.classList.add('drawing')
+  el.innerHTML =
+    '<div class="between"><b>' +
+    esc(type) +
+    ' · ' +
+    name(from) +
+    ' → ' +
+    (to ? name(to) : esc(pending.name || '既有站')) +
+    '</b>' +
+    btn('cancelTrack', '取消') +
+    '</div>' +
+    (quick
+      ? '<p>在地圖上點一次，立即建站</p>'
+      : '<p>點地圖增加轉彎點。點車站接軌，或以最後一點建站。</p>' +
+        (preview.path
+          ? group((preview.metres / 1000).toFixed(2) + ' km', preview.price.toLocaleString() + ' 模擬幣')
+          : '') +
+        (preview.error ? '<small class="warn">' + esc(preview.error) + '</small>' : '') +
+        row(
+          btn('undoTrack', '復原一點'),
+          to ? btn('unlink', '取消接軌') : '',
+          !preview.error ? btn('buildNow', '確認施工', 'primary') : '',
+        ))
+}
+function finishDraft() {
+  const result = previewTrack(w, pending)
+  if (result.error) {
+    toast(result.error)
+    return
+  }
+  const id = buildTrack(w, pending)
+  if (!id) return
+  cancelDraft()
+  setNet(w.net)
+  station = id
+  toast('軌道完工 · ' + result.price.toLocaleString() + ' 模擬幣')
+  openTab(2)
+}
 function setNet(n) {
   stopJourney()
   net = n
@@ -310,6 +365,7 @@ function title() {
   $('#region').disabled = !!w
 }
 function openTab(i) {
+  if (pending) cancelDraft()
   tab = i
   document.body.classList.remove('collapsed')
   if (innerWidth <= 850) clear()
@@ -951,7 +1007,7 @@ async function back(resetRegion = false) {
   ++request
   w = null
   clear()
-  pending = null
+  cancelDraft()
   live = true
   at = Date.now()
   rate = 1
@@ -1146,6 +1202,17 @@ document.addEventListener('click', async (e) => {
         toast('已排入 ' + runs.length + ' 班 · 末班 ' + hh(runs.at(-1).calls[0][2]))
     }
   }
+  if (act === 'cancelTrack') cancelDraft()
+  if (act === 'undoTrack' && pending) {
+    pending.points.pop()
+    showDraft()
+  }
+  if (act === 'unlink' && pending) {
+    pending.to = ''
+    showDraft()
+  }
+  if (act === 'buildNow' && pending) finishDraft()
+  if (act === 'build' && !w.flags.build) return toast('請先開啟自由建設')
   if (act === 'build')
     modal(
       '<h2>從 ' +
@@ -1153,12 +1220,42 @@ document.addEventListener('click', async (e) => {
         ' 延伸</h2>' +
         field('新站名稱', '<input id="newStation" maxlength="24" placeholder="請輸入站名">') +
         select('type', ['地面', '高架', '隧道']) +
-        btn('draw', '在地圖上選擇新站位置', 'primary full'),
+        btn('draw', '點一下立即建站', 'full') +
+        field(
+          '或接至現有車站',
+          select(
+            'connectTo',
+            [
+              ['', '在地圖上選擇'],
+              ...Object.keys(net.stops)
+                .filter((s) => belongs(s) && s !== station)
+                .map((s) => [s, net.stops[s].name]),
+            ],
+            '',
+          ),
+        ) +
+        btn('survey', '繪製曲線與預覽造價', 'primary full'),
     )
-  if (act === 'draw' && $('#newStation').value) {
-    pending = { from: station, name: $('#newStation').value, type: $('#type').value }
+  if (act === 'draw' || act === 'survey') {
+    const quick = act === 'draw',
+      label = $('#newStation').value.trim()
+    if (quick && !label) {
+      $('#newStation').focus()
+      return
+    }
+    pending = {
+      from: station,
+      name: label,
+      type: $('#type').value,
+      quick,
+      points: [],
+      to: quick ? '' : $('#connectTo').value,
+    }
     $('dialog').close()
-    toast('點選地圖放置新站')
+    clear()
+    stopJourney()
+    if (!quick) view.fly(net.stops[station].p, 14, 0)
+    showDraft()
   }
   if (act === 'closed' || act === 'red') {
     w[act] = w[act].includes(station) ? w[act].filter((s) => s !== station) : w[act].concat(station)
@@ -1409,6 +1506,10 @@ function intervalCard() {
 }
 
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && pending) {
+    cancelDraft()
+    return
+  }
   if (!['cab', 'window'].includes(follow) || $('dialog').open) return
   if (e.key === 'Escape') {
     follow = 'follow'

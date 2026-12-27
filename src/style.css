@@ -872,3 +872,45 @@ details summary {
 #business .card button {
   margin-top: 10px;
 }
+.drawing main,
+.drawing #time,
+.drawing #tools,
+.drawing #detail {
+  display: none;
+}
+.drawing .maplibregl-canvas {
+  cursor: crosshair;
+}
+#construction {
+  position: absolute;
+  left: calc(50% + 38px);
+  transform: translateX(-50%);
+  bottom: 28px;
+  width: min(440px, calc(100% - 120px));
+  padding: 14px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  backdrop-filter: blur(16px);
+  box-shadow: 0 8px 30px #050b1326;
+}
+#construction p {
+  margin: 8px 0;
+  font-size: 13px;
+}
+#construction .row {
+  margin-top: 10px;
+}
+#construction .between b {
+  overflow-wrap: anywhere;
+}
+#construction button {
+  white-space: nowrap;
+}
+@media (max-width: 850px) {
+  #construction {
+    left: 50%;
+    bottom: 78px;
+    width: calc(100% - 24px);
+  }
+}
