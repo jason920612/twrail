@@ -73,8 +73,8 @@ export function createMap(click) {
     zoom: innerWidth <= 850 ? 11 : 11.9,
     pitch: 44,
     bearing: -12,
-    maxPitch: 82,
-    maxZoom: 21,
+    maxPitch: 85,
+    maxZoom: 23,
     attributionControl: false,
     canvasContextAttributes: { antialias: true },
     style: {
@@ -154,17 +154,15 @@ export function createMap(click) {
     const colors = {}
     for (const [name, ids] of Object.entries(net.lines))
       if (services[name]) ids.slice(1).forEach((s, i) => (colors[ids[i] + '-' + s] = services[name][1]))
-    map
-      .getSource('rails')
-      .setData(
-        geo(
-          Object.entries(net.edges).map(([key, p]) =>
-            feature('LineString', p, {
-              color: colors[key] || (key.startsWith('H') ? '#ff9a4e' : '#4bdac1'),
-            }),
-          ),
+    map.getSource('rails').setData(
+      geo(
+        Object.entries(net.edges).map(([key, p]) =>
+          feature('LineString', p, {
+            color: colors[key] || (key.startsWith('H') ? '#ff9a4e' : '#4bdac1'),
+          }),
         ),
-      )
+      ),
+    )
     map
       .getSource('stops')
       .setData(geo(Object.entries(net.stops).map(([id, { p, name }]) => feature('Point', p, { id, name }))))
@@ -186,7 +184,9 @@ export function createMap(click) {
     const active = new Set(),
       z = map.getZoom(),
       bounds = map.getBounds()
-    layer.poses = poses.filter((v) => bounds.contains(v.p))
+    layer.poses = poses.filter(
+      (v) => bounds.contains(v.p) && !(['cab', 'window'].includes(follow) && v.t.id === focus),
+    )
     layer.focus = focus
     const reserved = []
     for (const v of [...layer.poses].sort(
@@ -273,14 +273,27 @@ export function createMap(click) {
       if (v && follow) {
         layer.flat = false
         const cab = follow === 'cab' || follow === 'window'
-        map.jumpTo({
-          center: cab ? v.sample(50) : v.p,
-          padding: { top: 0, left: 0, right: 0, bottom: innerWidth <= 850 ? innerHeight * 0.35 : 0 },
-          retainPadding: false,
-          pitch: cab ? 81 : 64,
-          zoom: cab ? 20 : 17.8,
-          bearing: v.bearing + (follow === 'window' ? 85 : follow === 'cab' ? 0 : 32),
-        })
+        if (cab) {
+          const elevation =
+            (net.structures?.[v.a + '-' + v.b] || net.structures?.[v.b + '-' + v.a]) === '高架' ? 7 : 0
+          map.jumpTo(
+            map.calculateCameraOptionsFromCameraLngLatAltRotation(
+              v.p,
+              3.3 + elevation,
+              v.bearing + (follow === 'window' ? 87 : 0),
+              84,
+              0,
+            ),
+          )
+        } else
+          map.jumpTo({
+            center: v.p,
+            padding: { top: 0, left: 0, right: 0, bottom: innerWidth <= 850 ? innerHeight * 0.35 : 0 },
+            retainPadding: false,
+            pitch: 64,
+            zoom: 17.8,
+            bearing: v.bearing + 32,
+          })
       }
       draw()
     },

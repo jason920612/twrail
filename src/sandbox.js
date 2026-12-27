@@ -83,7 +83,7 @@ export function addTrack(w, from, p, name, type) {
   w.cost += price
   return id
 }
-export function positions(w, route, core) {
+export function positions(w, route, core, fraction = 0) {
   const list = []
   for (const t of w.trips) {
     let c = w.cars[t.id]
@@ -105,7 +105,19 @@ export function positions(w, route, core) {
         departed: w.now,
       }
     }
-    if (!c.done) list.push(pose(t, route, c.i, c.d, c.speed / 10))
+    if (!c.done)
+      list.push(
+        pose(
+          t,
+          route,
+          c.i,
+          Math.min(
+            route(t.calls[c.i][0], t.calls[c.i + 1][0], t.coast).len,
+            c.d + (c.speed * fraction) / 10,
+          ),
+          c.speed / 10,
+        ),
+      )
   }
   return list
 }
@@ -143,7 +155,7 @@ export function step(w, route, core) {
     }
     const block =
       w.closed.includes(b) ||
-      w.red.includes(a) ||
+      (v.d === 0 && w.red.includes(a)) ||
       (flags.signals && v.d === 0 && occupied.has(key) && occupied.get(key) !== t.id)
     const stationKey = b + '-' + (w.platform[t.id] || 1)
     const stop =
@@ -154,26 +166,19 @@ export function step(w, route, core) {
       (!flags.ai && !c.manual && !c.go && c.d === 0)
     const left = path.len - c.d,
       approach = flags.signals && reserved.has(stationKey)
-    let limit = t.hsr
-      ? flags.weather
-        ? 680
-        : 833
-      : t.metro
-        ? flags.weather
-          ? 180
-          : 220
-        : flags.weather
-          ? 240
-          : 340
-    if (flags.wear && c.wear >= 100) limit = 130
+    const limit = speedLimit(w, t, c)
+    c.blocked = block
+    c.approach = approach
     const braking = core.braking(clamp(c.speed, 0, 1400), 10)
     const duration = clamp(t.calls[c.i + 1][1] - dep, 1, 14400)
     const m = w.model.sections[t.kind + ':' + a + '-' + b]
     const plan = core.forecast(duration, m?.value || 0, Math.min(100, m?.n || 0), 0)
     const target = Math.min(limit, Math.ceil((path.len * 10) / Math.max(1, plan - 30)))
     const slowing = braking + c.speed / 10 >= left
-    const brake = stop || (approach && left < 100 + braking) ? 15 : slowing ? 10 : c.manual ? c.brake : 0
+    const brake =
+      stop || (approach && left < 100 + braking) ? 15 : Math.max(slowing ? 10 : 0, c.manual ? c.brake : 0)
     const power = brake ? 0 : c.manual ? c.power : c.speed < target ? 8 : 0
+    c.command = brake ? '煞車 B' + brake : power ? '動力 P' + power : '惰行'
     c.speed = flags.physics
       ? core.drive(clamp(c.speed, 0, 1400), power, brake, limit)
       : brake
@@ -223,4 +228,21 @@ export function step(w, route, core) {
     w.log.unshift(t.id + ' 抵達 ' + w.net.stops[b].name + ' · ' + board + ' 人')
     w.log.length = Math.min(25, w.log.length)
   }
+}
+
+export function speedLimit(w, t, c) {
+  const flags = w.flags
+  let limit = t.hsr
+    ? flags.weather
+      ? 680
+      : 833
+    : t.metro
+      ? flags.weather
+        ? 180
+        : 220
+      : flags.weather
+        ? 240
+        : 340
+  if (flags.wear && c.wear >= 100) limit = 130
+  return limit
 }

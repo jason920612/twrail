@@ -305,3 +305,18 @@ test('three-system interchange preserves the fare and walk requirements', () => 
   assert.equal(a[0].legs[1].walkFrom, 'H1040')
   assert.equal(plans([rail, local], 'MBL12', '3300', 0, route, core, 301).length, 0)
 })
+test('emergency braking overrides automatic approach and doors inhibit traction', () => {
+  const w = world('cab', net, [], 0, false, '自由創造')
+  const id = addTrack(w, '1000', [121.519, 25.05], '試驗站', '地面')
+  const r = geometry(w.net),
+    t = addTrip(w, ['1000', id], 0, r)
+  step(w, r, core)
+  const c = w.cars[t.id]
+  Object.assign(c, { manual: true, power: 10, doors: true })
+  step(w, r, core)
+  assert.equal(c.speed, 0)
+  Object.assign(c, { speed: 100, brake: 15, power: 0, doors: false, d: r('1000', id).len - 40 })
+  step(w, r, core)
+  assert.equal(c.command, '煞車 B15')
+  assert.equal(c.speed, core.drive(100, 0, 15, 300))
+})

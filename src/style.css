@@ -665,3 +665,192 @@ details summary {
     top: 139px;
   }
 }
+#cab:empty {
+  display: none;
+}
+.onboard main,
+.onboard #tools,
+.onboard #detail,
+.onboard #journey {
+  display: none !important;
+}
+.onboard #time {
+  left: 100px;
+  bottom: 24px;
+}
+.onboard #toast {
+  bottom: 245px;
+}
+#cab {
+  position: absolute;
+  inset: 66px 0 0 77px;
+  overflow: hidden;
+  pointer-events: none;
+}
+#cab button,
+#cab input,
+.console,
+.overhead {
+  pointer-events: auto;
+}
+#cab .windscreen {
+  position: absolute;
+  inset: 0 -1% -6%;
+  border: 25px solid #0a131e;
+  border-top-width: 41px;
+  border-radius: 11% 11% 0 0/26% 26% 0 0;
+  box-shadow:
+    inset 0 0 0 5px #314453,
+    inset 0 0 40px #02080cb0;
+  pointer-events: auto;
+}
+#cab .overhead {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 10px 22px 12px;
+  margin: 0 auto;
+  position: relative;
+  background: #0a131e;
+  border-radius: 0 0 20px 20px;
+}
+#cab-id {
+  color: var(--accent);
+  font-weight: 700;
+}
+#cab .console {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: 20px 22px 100px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  background: linear-gradient(180deg, #2a3844, #0a1119 26%);
+  border-top: 5px solid #45535d;
+  box-shadow: 0 -6px 25px #02050955;
+}
+#cab .console:before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  background: #657888;
+}
+#cab .speed-ring {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 110px;
+  height: 110px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #101c26 60%, transparent 61%),
+    conic-gradient(from 230deg, var(--accent) var(--dial), #42576b var(--dial) 260deg, transparent 260deg);
+}
+#cab-speed {
+  font: 700 35px/1.1 'Segoe UI';
+  font-variant-numeric: tabular-nums;
+}
+#cab .cab-readout {
+  display: grid;
+  gap: 1px;
+  font-size: 12px;
+  color: var(--sub);
+  min-width: 104px;
+}
+#cab .cab-readout strong {
+  color: #edfafe;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+#cab .cab-drive {
+  max-width: 380px;
+  flex: 1;
+}
+#cab .cab-drive input {
+  width: 100%;
+  display: block;
+  margin: 15px 0 0;
+}
+#cab .cab-drive button {
+  padding: 7px;
+  white-space: nowrap;
+}
+#cab [data-act='emergency'] {
+  background: #93352e;
+  color: #fff;
+}
+.window-view #cab .windscreen {
+  inset: 0 0 98px;
+  border: 50px solid #374551;
+  border-radius: 100px;
+  box-shadow:
+    inset 0 0 0 10px #0b131c,
+    0 0 0 100px #374551;
+}
+.window-view #cab .console {
+  padding: 11px 0 96px;
+  background: #101923cf;
+}
+.window-view #cab .overhead {
+  background: #374551;
+}
+@media (max-width: 850px) {
+  #cab {
+    inset: 55px 0 61px 0;
+  }
+  #cab .console {
+    padding: 12px 8px 70px;
+    gap: 10px 20px;
+    flex-wrap: wrap;
+  }
+  #cab .speed-ring {
+    width: 76px;
+    height: 76px;
+  }
+  #cab-speed {
+    font-size: 24px;
+  }
+  #cab .cab-readout {
+    min-width: 75px;
+    font-size: 10px;
+  }
+  #cab .cab-readout strong {
+    font-size: 14px;
+  }
+  #cab .cab-drive {
+    flex-basis: 100%;
+  }
+  #cab .overhead {
+    padding: 6px;
+    gap: 8px;
+    font-size: 11px;
+  }
+  #cab .overhead button {
+    padding: 5px;
+    font-size: 11px;
+  }
+  .onboard #time,
+  .onboard #detail:not(:empty) ~ #time {
+    left: 8px;
+    right: 8px;
+    bottom: 77px;
+  }
+  .onboard .maplibregl-ctrl-bottom-right {
+    bottom: 0;
+  }
+  .window-view #cab .windscreen {
+    border-width: 21px;
+    border-radius: 60px;
+  }
+  .window-view #cab .console {
+    padding-bottom: 72px;
+  }
+}

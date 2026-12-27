@@ -1,3 +1,4 @@
+import { cockpit, clearCab, setLever } from './cab.js'
 import { isJapan } from './japan.js'
 import './style.css'
 import {
@@ -232,6 +233,7 @@ const source = () =>
           ? '模型推估'
           : '班表推估'
 function clear() {
+  clearCab()
   selected = follow = ''
   view.stop()
   $('#detail').innerHTML = ''
@@ -794,15 +796,24 @@ function timeline() {
     btn('plus', ico(Plus, 16)) +
     btn('home', ico(LocateFixed, 17))
 }
-function refresh() {
+function refresh(fraction = 0) {
   view.lighting((now / 3600) % 24, w?.flags.weather)
-  list = w ? positions(w, route, core) : trips.map((t) => locate(t, now, route, core)).filter(Boolean)
+  list = w
+    ? positions(w, route, core, fraction)
+    : trips.map((t) => locate(t, now, route, core)).filter(Boolean)
   view.show(
     list.filter((v) => matches(v) || v.t.id === selected),
     selected,
   )
   if (selected && !list.some((v) => v.t.id === selected)) clear()
   telemetry()
+  cockpit(
+    follow,
+    w,
+    list.find((x) => x.t.id === selected),
+    core,
+    net,
+  )
   if ($('#money')) {
     $('#money').innerHTML = card(
       '<small>營運資金</small><div class="big accent">' +
@@ -848,7 +859,10 @@ document.addEventListener('click', (e) => {
   if (!button || (!ready && !['retry', 'reset', 'live'].includes(button.dataset.act))) return
   const { act, id } = button.dataset,
     c = w?.cars[selected]
-  if (act === 'tab') openTab(+id)
+  if (act === 'tab') {
+    if (document.body.classList.contains('onboard')) clear()
+    openTab(+id)
+  }
   if (act === 'retry') load()
   if (act === 'collapse') document.body.classList.add('collapsed')
   if (act === 'live') back(!!w)
@@ -867,6 +881,7 @@ document.addEventListener('click', (e) => {
   if (act === 'close') clear()
   if (act === 'follow') {
     follow = id
+    if (id === 'cab' && w && rate > 1) rate = 1
     mode = '3d'
     timeline()
     view.show(list, selected, id)
@@ -1012,12 +1027,18 @@ document.addEventListener('click', (e) => {
       w.balance -= cost
       toast('維修完成 · ' + cost)
     }
+    if (act === 'emergency') {
+      setLever(c, -15)
+      detail()
+    }
     if (act === 'manual') {
       c.manual = !c.manual
+      c.power = c.brake = 0
       detail()
     }
     if (act === 'doors') {
       if (c.speed) return toast('請先停車')
+      if (!c.doors && w.flags.signals && c.d > 0) return toast('請先進站停妥')
       c.doors = !c.doors
       detail()
     }
@@ -1042,6 +1063,10 @@ document.addEventListener('input', (e) => {
     query = value
     radarList()
     refresh()
+  }
+  if (id === 'lever') {
+    setLever(w.cars[selected], +value)
+    if (!$('#drive')) detail()
   }
   if (id === 'drive') {
     w.cars[selected].power = Math.max(0, +value)
@@ -1125,7 +1150,7 @@ async function init() {
     $('#clock').textContent = hh(localTime(Date.now(), jp))
     $('#simclock').textContent = hh(now)
     if ($('#seek') && !$('#seek').matches(':active')) $('#seek').value = Math.floor(now)
-    refresh()
+    refresh(w ? carry : 0)
     if (t - lastClock > 6000) {
       showTrip()
       radarList()
@@ -1199,3 +1224,27 @@ function intervalCard() {
       '<p>計算預測落在下次回報可能範圍外的秒數。落在範圍內記為零，不代表實際誤差為零。</p>',
   )
 }
+
+document.addEventListener('keydown', (e) => {
+  if (!['cab', 'window'].includes(follow) || $('dialog').open) return
+  if (e.key === 'Escape') {
+    follow = 'follow'
+    view.show(list, selected, follow)
+    clearCab()
+    return
+  }
+  if (!w || follow !== 'cab' || !['ArrowUp', 'ArrowDown', ' ', '0'].includes(e.key)) return
+  e.preventDefault()
+  const c = w.cars[selected]
+  if (!c) return
+  const level = c.power - c.brake
+  setLever(c, e.key === ' ' ? -15 : e.key === '0' ? 0 : level + (e.key === 'ArrowUp' ? 1 : -1))
+  if (!$('#drive')) detail()
+  cockpit(
+    follow,
+    w,
+    list.find((x) => x.t.id === selected),
+    core,
+    net,
+  )
+})
