@@ -43,6 +43,7 @@ const bandHistory = []
 
 const trials = []
 const traRanges = []
+const traMethods = []
 const records = [],
   blind = []
 for (const file of fs.readdirSync('local').sort()) {
@@ -130,6 +131,7 @@ for (const file of fs.readdirSync('local').sort()) {
     }
     traCoverage.stopsOnly += state.losses?.n || 0
     if (full.losses?.ranges) traRanges.push({ day: match[1], ...full.losses.ranges })
+    if (full.losses?.methods) traMethods.push({ day: match[1], ...full.losses.methods })
     traCoverage.withPassing += full.losses?.n || 0
     if (full.drift) driftDays.push({ day: match[1], ...driftSummary(full.drift), last })
     if (full.drift) bandHistory.push({ date, stats: dailyBands(full.drift) })
@@ -200,6 +202,7 @@ console.log(
       tdx,
       traCoverage,
       traRanges,
+      traMethods,
       driftDays,
       traffic: traffic.n
         ? {

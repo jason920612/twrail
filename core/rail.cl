@@ -285,3 +285,13 @@ intent RangeScore<i64>(width:0..1000000, gap:0..1000000) -> 0..11000000 {
 fn rangeScore implements RangeScore {
     return [width,gap] = width+10*gap;
 }
+
+// Minimum distance from a predicted delay to a reported minute interval.
+// left/right allow separate evaluation of rounding and truncation.
+intent MinuteLoss<i64>(delta:-20000..20000, left:0..60, right:0..60) -> 0..20000 {
+    uses [];
+    ensures result == (delta < -left ? -left-delta : (delta>right ? delta-right : 0));
+}
+fn minuteLoss implements MinuteLoss {
+    return [delta,left,right] = delta < -left ? -left-delta : (delta>right ? delta-right : 0);
+}

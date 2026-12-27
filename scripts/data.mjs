@@ -11,6 +11,7 @@ import { downloadTimes } from './metro-times.mjs'
 import { study, distinctUpdates } from '../src/minute-study.js'
 import { normalizeHSR } from '../src/hsr.js'
 import { blankFilter, updateFilter, distinctReports, strategy } from '../src/quantized.js'
+import { lockMethods, methodSummary } from './tra-points.mjs'
 import { blankMetro, ingestMetro, metroTrips, metroStats } from '../src/metro.js'
 import {
   newAudit,
@@ -37,6 +38,7 @@ const save = (p, v) => {
   fs.renameSync(p + '.tmp', p)
 }
 const model = read('local/model.json', fresh())
+const points = read('local/tra-points.json', {})
 const jrWindows = read('local/jr-windows.json', newWindows())
 const date = (ms, h = 8) => new Date(ms + h * 36e5).toISOString().slice(0, 10).replaceAll('-', '')
 const ods = 'https://ods.railway.gov.tw'
@@ -387,7 +389,10 @@ async function auditPredictions(region) {
       trains: jp ? [] : await schedule(day),
     }
     if (!jp) {
-      data.delayState = secondsState(day, data.trains, now).trains
+      const filter = secondsState(day, data.trains, now)
+      data.delayState = filter.trains
+      if (lockMethods(points, day, data.trains, filter, latest.tw, Date.now(), rail))
+        save('local/tra-points.json', points)
       const yesterday = date(now - 86400000)
       data.trains = data.trains.concat(previousService(read('local/' + yesterday + '.json', []), yesterday))
       data.hsr = highSpeed(day, yesterday)
@@ -667,6 +672,7 @@ export function setup(server) {
         const filter = secondsState(day, today, when)
         result.delayState = filter.trains
         result.intervalScore = { ...filter.losses, latest: filter.latest, method: strategy(filter.losses) }
+        if (liveView) result.intervalScore.forward = methodSummary(points)
         result.trains = today.concat(previousService(yesterday, previous))
       }
       res.end(JSON.stringify(result))

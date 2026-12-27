@@ -1,5 +1,6 @@
 import { trafficAhead, trafficDelay, trafficSample, useTraffic } from './tra-traffic.js'
 import { learnDrift } from './tra-drift.js'
+import { recordMethods, serviceBand } from './tra-method.js'
 import { delayBand, horizonBand, intervalLimits, intervalTrial, learnIntervals } from './tra-intervals.js'
 // Bayes update over seconds. Bin semantics must be explicit: timestamp
 // truncation is known for masked benchmarks, unknown for TDX delay reports.
@@ -155,7 +156,7 @@ export function updateFilter(filter, trips, snap, core, route) {
   const refs = profiles(trips),
     byId = new Map(trips.map((t) => [t.id, t]))
   const losses = (filter.losses ??= { n: 0, carry: 0, filtered: 0, selected: 0 })
-  const method = strategy(losses)
+  const pairs = []
   const comparison = (losses.growth ??= {
     n: 0,
     misses: 0,
@@ -167,7 +168,6 @@ export function updateFilter(filter, trips, snap, core, route) {
     filter: 0,
     trend: 0,
   })
-  const enabled = useGrowth(comparison)
   const tod = (snap.at / 1000 + 28800) % 86400
   const latest = (filter.latest = {
     at: snap.at,
@@ -203,7 +203,6 @@ export function updateFilter(filter, trips, snap, core, route) {
     better: 0,
     worse: 0,
   })
-  const enabledTraffic = useTraffic(traffic)
   for (const row of distinctReports(snap.rows)) {
     const t = byId.get(row.id)
     if (!t || !Number.isInteger(row.delay) || row.delay < 0 || row.delay > 240) continue
@@ -227,7 +226,6 @@ export function updateFilter(filter, trips, snap, core, route) {
         losses.n++
         losses.carry += gap(old.minute * 60, row.delay)
         losses.filtered += gap(prior.center, row.delay)
-        const baseline = selectDelay(prior.center, old.minute, method)
         const trend = growingDelay(t, old, index, core, offset)
         if (old.growth) {
           comparison.n++
@@ -242,7 +240,9 @@ export function updateFilter(filter, trips, snap, core, route) {
           if (err < carry) comparison.wins++
           if (err > carry) comparison.losses++
         }
-        const base = enabled && old.growth ? trend : baseline
+        const predict = (method) =>
+          method === 'growth' ? trend : selectDelay(prior.center, old.minute, method)
+        const base = predict(old.method)
         const extra = trafficDelay(old, index, s)
         if (extra) {
           const raw = gap(base, row.delay),
@@ -255,13 +255,20 @@ export function updateFilter(filter, trips, snap, core, route) {
           traffic.better += Number(candidate < raw)
           traffic.worse += Number(candidate > raw)
         }
-        const selected = gap(base + (enabledTraffic ? extra : 0), row.delay)
+        const shared = old.useTraffic ? extra : 0
+        const selected = gap(base + shared, row.delay)
         // Replay the exact choice saved before the current batch, including
         // the old traffic gate. Do not train on this batch until it is scored.
         const horizon = arr - t.calls[old.index][2] - (old.offset || 0)
-        const frozen =
-          (old.method === 'growth' ? trend : selectDelay(prior.center, old.minute, old.method)) +
-          (old.useTraffic ? extra : 0)
+        const frozen = base + shared
+        const reference = row.delay * 60 - shared
+        pairs.push({
+          key: serviceBand(t, old.minute),
+          carry: old.minute * 60 - reference,
+          filter: prior.center - reference,
+          original: predict(old.defaultMethod ?? old.method) - reference,
+          chosen: base - reference,
+        })
         intervals.push(
           intervalTrial(prior, frozen, row.delay, (snap.at - old.at) / 1000, horizon, old, core),
         )
@@ -319,13 +326,17 @@ export function updateFilter(filter, trips, snap, core, route) {
     }
   }
   learnDrift(filter, outcomes, core)
+  const groups = recordMethods(losses, pairs, core)
   const ranges = learnIntervals(filter, intervals)
   filter.outcomes = outcomes
   filter.at = snap.at
   filter.shadow = shadow
   for (const [id, state] of Object.entries(filter.trains)) {
     state.intervals = ranges[delayBand(state.minute)]
-    state.method = state.growth && useGrowth(comparison) ? 'growth' : strategy(losses)
+    state.defaultMethod = state.growth && useGrowth(comparison) ? 'growth' : strategy(losses)
+    const group = groups[serviceBand(byId.get(id), state.minute)]
+    state.method = state.defaultMethod === 'growth' ? 'growth' : (group?.preferred ?? state.defaultMethod)
+    state.methodSamples = state.method !== state.defaultMethod ? group.n : 0
     state.traffic =
       route && samples.length && state.at === snap.at
         ? trafficAhead(byId.get(id), state, samples, route, core)

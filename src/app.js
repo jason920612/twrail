@@ -983,6 +983,12 @@ function detail() {
         ' 筆 · 最近延誤 ' +
         t.quantized.minute +
         ' 分' +
+        (t.quantized.methodSamples
+          ? '<br>依同組 ' +
+            t.quantized.methodSamples +
+            ' 筆改用' +
+            (t.quantized.method === 'filter' ? '站間追回時間推估' : '沿用最近誤點')
+          : '') +
         (t.quantized.passing ? '<br>沿途通過 ' + name(t.quantized.station) + ' · 不停靠' : '')
       : '') +
     (!w && t.window?.applied
@@ -2076,6 +2082,35 @@ function intervalCard() {
   if (jp || w || !m?.latest) return ''
   const s = m.sync
   const r = m.ranges
+  const choice = m.methods,
+    live = m.forward
+  const comparisonRow = (name, k) =>
+    group(
+      name,
+      (choice.original[k] / choice.changed).toFixed(1) +
+        ' → ' +
+        (choice.chosen[k] / choice.changed).toFixed(1) +
+        ' 秒',
+    )
+  const methods = choice?.n
+    ? card(
+        '<h3>台鐵 · 分組預測</h3>' +
+          group('改變推估 / 跨站回放', choice.changed + ' / ' + choice.n + ' 筆') +
+          (choice.changed
+            ? '<small>只比較改變的預測 · 全網 → 分組</small>' +
+              comparisonRow('平均區間外偏差', 'gap') +
+              comparisonRow('假設四捨五入', 'round') +
+              comparisonRow('假設截斷', 'truncate') +
+              group('超出區間逾 15 秒', choice.original.miss + ' → ' + choice.chosen.miss + ' 筆')
+            : '') +
+          (live
+            ? group('即時鎖定 · 已核對 / 等待', live.n + ' / ' + live.pending + ' 筆') +
+              (live.n ? group('即時區間外偏差', live.original + ' → ' + live.chosen + ' 秒') : '') +
+              group('逾期未配對', live.expired + ' 筆')
+            : '') +
+          '<p>依車種與誤點分組，逐批比較沿用誤點和站間追回時間。即時驗證只鎖定未來 1 至 60 分鐘的停靠站，核對後續分鐘回報，無法確認實際到站秒數。</p>',
+      )
+    : ''
   const ranges = r?.base.n
     ? card(
         '<h3>台鐵 · 到站範圍校正</h3>' +
@@ -2108,6 +2143,7 @@ function intervalCard() {
   const avg = (x) => (x / m.n).toFixed(1) + ' 秒'
   return (
     comparison +
+    methods +
     ranges +
     card(
       '<h3>台鐵 · 分鐘資料推算</h3>' +
