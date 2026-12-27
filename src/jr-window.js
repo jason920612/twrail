@@ -1,4 +1,5 @@
 import { newStationSpans, updateStationSpans, stationStats } from './jr-station.js'
+import { passageEnd, forecastPassage, learnPassage } from './jr-passage.js'
 import { cdf } from './interval-runtime.js'
 import { expressShift } from './jr-service.js'
 import { clockTrial, scoreClock, clockStats, inspectClocks, recheckApproach } from './jr-clock.js'
@@ -51,6 +52,7 @@ function score(state, p, end, core, row) {
     error = loss(p.expected)
   const worst = Math.max(Math.abs(p.expected - end), Math.abs(p.expected - p.last))
   const clock = scoreClock(state, p, row, core)
+  if (clock?.recheck) learnPassage(state, p, row.stateSince, core, true)
   closeRecheck(state, p, !!clock?.recheck)
   state.history.push({ at: end, raw, error, width: end - p.last, trial, applied: p.applied, worst, clock })
   g.n++
@@ -104,6 +106,7 @@ export function updateWindows(state, snap, trips, route, core, issued) {
     updateStationSpans((state.stations ??= newStationSpans()), snap, indexed, route, core, issued)
   }
   const completed = []
+  const passages = []
   for (const row of snap.rows) {
     const at = row.at ?? snap.at
     const p = state.pending[row.id]
@@ -121,12 +124,19 @@ export function updateWindows(state, snap, trips, route, core, issued) {
           if (p.clock.applied) p.window = p.fallback
         }
         recheckApproach(state, p, row, t, issued, route, core)
+        forecastPassage(state, p, core)
+        if (p.clock?.invalid && p.window.recheck) {
+          p.window = { ...p.window }
+          delete p.window.recheck
+        }
         p.last = at
         row.window = p.window
         continue
       }
       if (fresh && row.station === p.to && at > p.issued) completed.push([p, at, row])
       else {
+        const end = fresh && passageEnd(p, row, t)
+        if (end) passages.push([p, end])
         state.unmatched++
         closeRecheck(state, p)
       }
@@ -210,6 +220,7 @@ export function updateWindows(state, snap, trips, route, core, issued) {
   }
   // All forecasts for this batch precede all learning from this batch.
   for (const [p, end, row] of completed) score(state, p, end, core, row)
+  for (const [p, end] of passages) learnPassage(state, p, end, core)
   for (const [id, p] of Object.entries(state.pending))
     if (snap.at - p.last > 90000) {
       state.unmatched++
@@ -230,6 +241,7 @@ export function windowStats(state) {
     n,
     stations: stationStats(state.stations),
     clock: clockStats(h, state.clockChecks),
+    passages: state.passageStats ? { ...state.passageStats } : undefined,
     rechecks: state.rechecks
       ? { ...state.rechecks, pending: Object.values(state.pending).filter((p) => p.recheck).length }
       : undefined,

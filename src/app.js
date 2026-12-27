@@ -1112,6 +1112,9 @@ function detail() {
         ' 筆'
       : '') +
     (!w && t.approachShift ? '<br>仍在站間 · 已含續報修正 +' + t.approachShift + ' 秒，依原時間候車' : '') +
+    (!w && t.approachShift && t.window?.recheck?.passageSamples
+      ? '<br>參考同方向路段 ' + t.window.recheck.passageSamples + ' 筆通過時間範圍'
+      : '') +
     (t.prediction
       ? '<br>推測下一個回報站 ' +
         name(t.prediction.station) +
@@ -2339,6 +2342,7 @@ function jrCard() {
   if (w || !jp || tokyo || !s) return ''
   const counts = [s.inside ?? 0, s.uncertain ?? s.n - s.miss, s.miss]
   const station = s.stations
+  const pass = s.passages
   const compareStation = (label, x) =>
     x
       ? '<small>' +
@@ -2370,19 +2374,38 @@ function jrCard() {
           group('採用結果 P95', c.selected.p95 + ' 秒') +
           compareStation('改採同路段中位數 · 原預測 → 採用結果', c.direct) +
           (c.recheck || s.rechecks
-            ? '<details><summary>接近到站時仍在站間 · ' +
+            ? '<details><summary>接近到站時仍在站間 · 近期核對 ' +
               (c.recheck?.n ?? 0) +
               ' 筆</summary>' +
               (s.rechecks
                 ? group(
-                    '累計核對 / 未配對 / 等待',
-                    s.rechecks.matched + ' / ' + s.rechecks.unmatched + ' / ' + s.rechecks.pending + ' 筆',
+                    '累計未配對 / 仍在等待',
+                    s.rechecks.unmatched + ' / ' + s.rechecks.pending + ' 筆',
                   )
                 : '') +
               (c.recheck
                 ? group('收件時預估已過 / 採用修正', c.recheck.expired + ' / ' + c.recheck.used + ' 筆')
                 : '') +
               compareStation('續報時原預測 → 修正結果', c.recheck) +
+              (pass?.n
+                ? '<h4>未配對中可界定通過時間的紀錄</h4>' +
+                  group('可界定 / 採用修正', pass.n + ' / ' + pass.used + ' 筆') +
+                  group('平均時間範圍', (pass.width / pass.n / 1000).toFixed(1) + ' 秒') +
+                  group(
+                    '平均區間外偏差',
+                    (pass.base / pass.n / 1000).toFixed(2) +
+                      ' → ' +
+                      (pass.selected / pass.n / 1000).toFixed(2) +
+                      ' 秒',
+                  ) +
+                  group('超出區間逾 15 秒', pass.before + ' → ' + pass.after + ' 筆') +
+                  group('其中偏晚逾 15 秒', pass.late + ' 筆') +
+                  group(
+                    '全區間相差 15 秒內 / 無法判定',
+                    pass.inside + ' / ' + (pass.n - pass.after - pass.inside) + ' 筆',
+                  ) +
+                  '<p>只知道列車已進入下一段軌道。通過時間介於前段最後回報與後段開始之間，無法確認是否停車。</p>'
+                : '') +
               '<p>每段只核對一次後續回報，另計於首次預測之外。採用修正時仍依較早的時間候車。</p></details>'
             : '') +
           (c.switched

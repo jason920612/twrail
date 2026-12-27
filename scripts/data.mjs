@@ -7,6 +7,7 @@ import { serviceClass } from '../src/jr-service.js'
 import { refreshToei, tokyoData } from './toei.mjs'
 import { newWindows, updateWindows, windowStats } from '../src/jr-window.js'
 import { newApproach } from '../src/jr-clock.js'
+import { newPassages } from '../src/jr-passage.js'
 import { replayJR } from './jr-benchmark.mjs'
 import { batchStudy, receiptStudy, forwardBatch, forwardStats } from '../src/receipt-study.js'
 import { downloadTimes } from './metro-times.mjs'
@@ -311,7 +312,8 @@ if (
   !jrWindows.sections ||
   !jrWindows.stations?.version ||
   !jrWindows.clock?.direct ||
-  !jrWindows.clock?.approach
+  !jrWindows.clock?.approach ||
+  !jrWindows.passages
 ) {
   const archive = replayJR(network, route, rail, Date.now(), 2)
   // Warm only the paired decision counters. Do not publish replayed
@@ -319,6 +321,7 @@ if (
   const clock = (jrWindows.clock ??= { families: {}, segments: {} })
   clock.direct ??= archive.clock?.direct ?? {}
   clock.approach ??= archive.clock?.approach ?? newApproach()
+  jrWindows.passages ??= archive.passages ?? newPassages()
   if (!jrWindows.stations?.version && archive.stations)
     jrWindows.stations = { ...archive.stations, history: [], pending: {} }
   if (jrWindows.seeded == null || !jrWindows.sections) {

@@ -233,7 +233,11 @@ function rawTrips(data, jp, net, route, core) {
           0,
           target - Math.max(Math.ceil(now) + 2, Math.round((w.previous - midnight) / 1000)),
         )
-      if (w.recheck?.at === t.at && Number.isFinite(w.recheck.expected)) {
+      if (
+        w.recheck?.at <= t.at &&
+        Number.isFinite(w.recheck.expected) &&
+        (w.recheck.start == null || w.recheck.start === t.stateSince)
+      ) {
         approachShift = Math.max(0, Math.round((w.recheck.expected - midnight) / 1000) - target)
         target += approachShift
       }

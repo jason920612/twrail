@@ -381,3 +381,14 @@ fn approachRemaining implements ApproachRemaining {
     let seconds [lower,upper] = (lower+upper+1000)/2000;
     return [seconds] = seconds<2 ? 2 : (seconds>60 ? 60 : seconds);
 }
+
+// Extend only to the lower median of prior passage windows, never past
+// the earliest upper bound in that set. Cap one adjustment at two minutes.
+intent PassageExtension<i64>(baseline:0..3600000, lower:0..3600000, upper:0..3600000) -> 0..120000 {
+    uses [];
+    ensures result == (lower<=baseline ? 0 : (upper<=baseline ? 0 : ((lower<upper ? lower : upper)-baseline>120000 ? 120000 : (lower<upper ? lower : upper)-baseline)));
+}
+fn passageExtension implements PassageExtension {
+    let edge [lower,upper] = lower<upper ? lower : upper;
+    return [edge,baseline] = edge<=baseline ? 0 : (edge-baseline>120000 ? 120000 : edge-baseline);
+}

@@ -221,8 +221,9 @@ export function scoreClock(state, p, row, core) {
     if (r.trial) addPair(m.pair, base, Math.abs(r.trial - stamp), core)
     result.recheck = {
       base,
-      selected: Math.abs(r.expected - stamp),
-      used: r.expected !== r.base,
+      selected: Math.abs((r.revised ?? r.expected) - stamp),
+      previous: Math.abs(r.expected - stamp),
+      used: (r.revised ?? r.expected) !== r.base,
       expired: r.base <= r.issued,
     }
   }
