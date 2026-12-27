@@ -86,3 +86,28 @@ test('a consistently worse timestamp candidate cannot replace the interval model
   }
   assert.equal(windowStats(state).clock.applied, 0)
 })
+test('JR section weighting requires twelve prior disagreements, lower error and no extra misses', () => {
+  const state = newWindows()
+  for (let i = 0; i < 12; i++) finish(state, begin(state, i))
+  const g = Object.values(state.clock.families)[0]
+  g.errors = Array(12).fill(100)
+  Object.values(state.clock.segments)[0].fill(-20)
+  for (const [n, candidate, trialMiss, use] of [
+    [11, 100, 0, false],
+    [12, 1000, 0, false],
+    [12, 100, 1, false],
+    [12, 100, 0, true],
+  ]) {
+    g.pair = { n, baseline: 1000, candidate, miss: 0, trialMiss }
+    const branch = structuredClone(state)
+    const row = begin(branch, 12)
+    const c = branch.pending.R.clock
+    assert.notEqual(c.focused, c.original)
+    assert.equal(row.window.expected, use ? c.focused : c.original)
+    const saved = JSON.parse(JSON.stringify(branch))
+    finish(saved, row)
+    assert.equal(saved.clock.families[c.family].pair.n, n + 1)
+    assert.equal(saved.history.at(-1).clock.switched, use)
+    assert.equal(windowStats(saved).clock.switched?.n ?? 0, Number(use))
+  }
+})

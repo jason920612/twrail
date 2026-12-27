@@ -2047,6 +2047,13 @@ function jrCard() {
           group('加入狀態時間戳', metric(c.candidate)) +
           group('系統實際採用', metric(c.selected)) +
           group('採用結果 P95', c.selected.p95 + ' 秒') +
+          (c.switched
+            ? '<small>改採同路段加權 · ' +
+              c.switched.n +
+              ' 筆</small>' +
+              group('平均絕對差', c.switched.original.mae + ' → ' + c.switched.selected.mae + ' 秒') +
+              group('相差 15 秒內', c.switched.original.hits + ' → ' + c.switched.selected.hits + ' 筆')
+            : '') +
           (c.ahead
             ? group(
                 '提前 1 至 5 分鐘 · ' + c.ahead.n + ' 筆',

@@ -61,17 +61,36 @@ export function clockTrial(state, row, p, metres, core) {
   const g = (clock.families[family] ??= empty())
   const local = (clock.segments[id] ??= [])
   const base = Math.max(60, Math.round(metres / 20))
-  const bias = core.sectionShift(median(g.errors), median(local), local.length)
   const floor = core.runFloor(metres, 360)
-  const candidate =
-    Math.max(Math.ceil(p.issued / 1000 + 2), Math.round(start / 1000) + Math.max(floor, base + bias)) * 1000
-  const applied =
-    g.n >= 12 &&
-    g.candidate < g.baseline &&
-    g.trialMiss <= g.miss &&
-    candidate > p.issued &&
-    candidate !== p.expected
-  return { start, family, id, base, candidate, baseline: p.expected, applied, line: row.line }
+  const pooled = median(g.errors)
+  const section = median(local)
+  function predict(weight) {
+    const bias = core.sectionShift(pooled, section, local.length * weight)
+    return (
+      Math.max(Math.ceil(p.issued / 1000 + 2), Math.round(start / 1000) + Math.max(floor, base + bias)) *
+      1000
+    )
+  }
+  const standard = predict(1)
+  const original = g.n >= 12 && g.candidate < g.baseline && g.trialMiss <= g.miss ? standard : p.expected
+  const focused = local.length ? predict(16) : original
+  const pair = g.pair
+  const useLocal = pair?.n >= 12 && pair.candidate < pair.baseline && pair.trialMiss <= pair.miss
+  const candidate = useLocal ? focused : original
+  const applied = candidate > p.issued && candidate !== p.expected
+  return {
+    start,
+    family,
+    id,
+    base,
+    candidate,
+    baseline: p.expected,
+    applied,
+    line: row.line,
+    standard,
+    original,
+    focused,
+  }
 }
 export function scoreClock(state, p, row, core) {
   const c = p.clock
@@ -87,7 +106,7 @@ export function scoreClock(state, p, row, core) {
     return
   const g = state.clock.families[c.family]
   const baseline = Math.abs(c.baseline - stamp)
-  const candidate = Math.abs(c.candidate - stamp)
+  const candidate = Math.abs((c.standard ?? c.candidate) - stamp)
   const error = Math.abs(p.expected - stamp)
   g.n++
   g.baseline += baseline
@@ -97,7 +116,21 @@ export function scoreClock(state, p, row, core) {
   const residual = Math.max(-120, Math.min(120, Math.round((stamp - c.start) / 1000) - c.base))
   sample(g.errors, residual)
   sample(state.clock.segments[c.id], residual)
-  return { baseline, candidate, error, applied: c.applied, lead: stamp - p.issued }
+  const result = { baseline, candidate, error, applied: c.applied, lead: stamp - p.issued }
+  // Older in-flight forecasts have no matched challenger. Compare only
+  // forecasts that disagree so identical predictions cannot open the gate.
+  if (c.focused != null && c.focused !== c.original) {
+    const pair = (g.pair ??= empty())
+    result.original = Math.abs(c.original - stamp)
+    result.focused = Math.abs(c.focused - stamp)
+    pair.n++
+    pair.baseline += result.original
+    pair.candidate += result.focused
+    pair.miss += Number(!core.onTarget(result.original))
+    pair.trialMiss += Number(!core.onTarget(result.focused))
+    result.switched = c.candidate === c.focused
+  }
+  return result
 }
 export function clockStats(history, checks) {
   const rows = history.flatMap((x) => (x.clock ? [x.clock] : []))
@@ -112,11 +145,26 @@ export function clockStats(history, checks) {
     }
   }
   const ahead = rows.filter((x) => x.lead >= 60000 && x.lead <= 300000)
+  const switched = rows.filter((x) => x.switched)
+  const original = (set) =>
+    report(
+      'error',
+      set.map((x) => (x.switched ? { error: x.original } : x)),
+    )
   return {
     n,
+    original: original(rows),
+    switched: switched.length
+      ? { n: switched.length, original: report('original', switched), selected: report('error', switched) }
+      : null,
     checks,
     ahead: ahead.length
-      ? { n: ahead.length, baseline: report('baseline', ahead), selected: report('error', ahead) }
+      ? {
+          n: ahead.length,
+          baseline: report('baseline', ahead),
+          original: original(ahead),
+          selected: report('error', ahead),
+        }
       : null,
     lead: Math.round(median(rows.map((x) => x.lead)) / 1000),
     applied: rows.filter((x) => x.applied).length,
