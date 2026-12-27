@@ -317,3 +317,14 @@ fn boundedResidual implements BoundedResidual {
     let delta [offset,median2] = offset*2-median2;
     return [delta] = delta < -30 ? -30 : (delta > 30 ? 30 : delta);
 }
+
+// Short-history weight in per mille. Shrink the recent net improvement
+// by twenty neutral observations. One second saved earns full weight.
+intent RecentWeight<i64>(saved:0..120000, samples:0..60) -> 0..1000 {
+    uses [];
+    ensures result == (saved*1000/(samples+20)>1000 ? 1000 : saved*1000/(samples+20));
+}
+fn recentWeight implements RecentWeight {
+    let gain [saved,samples] = saved*1000/(samples+20);
+    return [gain] = gain > 1000 ? 1000 : gain;
+}

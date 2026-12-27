@@ -13,10 +13,10 @@ function pathFor(net, r) {
     if (a < 0 || b < 0 || a === b) continue
     const path = a < b ? ids.slice(a, b + 1) : ids.slice(b, a + 1).reverse()
     if (path[1] !== r.next) continue
-    if (result && result.join('/') !== path.join('/')) return
-    result = path
+    if (result && result.path.join('/') !== path.join('/')) return
+    result = { path, line: line.split(' · ')[0] }
   }
-  return result?.slice(0, 11)
+  if (result) return { line: result.line, path: result.path.slice(0, 11) }
 }
 // The input is already masked. Only the ordinal batch clock, inferred minute
 // window and public route are available. Freeze the entire path on issue.
@@ -25,6 +25,7 @@ export function blindSpans(masked, net, route, core, state = {}) {
   const issued = new Map(state.issued),
     paths = (state.paths ??= {}),
     refined = (state.refined ??= {}),
+    gains = (state.gains ??= {}),
     shifts = (state.shifts ??= {}),
     out = []
   for (const batch of Object.values(Object.groupBy(masked, (r) => r.received))) {
@@ -37,8 +38,9 @@ export function blindSpans(masked, net, route, core, state = {}) {
         a.minute - b.minute,
     )
     for (const r of batch) {
-      const path = pathFor(net, r)
-      if (!path) continue
+      const resolved = pathFor(net, r)
+      if (!resolved) continue
+      const { line, path } = resolved
       const match = pairs.get(r.id),
         prior = issued.get(match?.origin)
       const center = r.minute * 60 + (r.start + r.stop - 1) / 2
@@ -61,9 +63,26 @@ export function blindSpans(masked, net, route, core, state = {}) {
         }
         const key = p.path.slice(0, i + 1).join('/')
         updates.push({ key, elapsed })
-        if (p.targets[i]) out.push({ origin: p.origin, id: r.id, issued: p.issued, i, ...p.targets[i] })
+        const target = p.targets[i]
+        if (target?.fast != null) {
+          const saved = Math.abs(center - target.refined) - Math.abs(center - target.fast)
+          updates.push({ dest: p.pathDest, saved })
+        }
+        if (target) out.push({ origin: p.origin, id: r.id, issued: p.issued, i, ...p.targets[i] })
       }
       const targets = {}
+      const history = gains[r.dest] || []
+      const weight = core.recentWeight(
+        Math.max(
+          0,
+          Math.min(
+            120000,
+            history.reduce((s, x) => s + x, 0),
+          ),
+        ),
+        history.length,
+      )
+      let recent = 0
       let seconds = 0,
         adjusted = 0,
         residual
@@ -73,6 +92,7 @@ export function blindSpans(masked, net, route, core, state = {}) {
         const key = residualKey(a, b, metroTiming(route, a, b))
         if (!key) break
         const segment = refined[a + '/' + b]
+        recent += key.base + spanCorrection(segment?.slice(-3), key.base, core)
         adjusted += key.base + spanCorrection(segment, key.base, core)
         seconds += shiftedRuntime(shifts, key, core, true) ?? key.base
         if (i === 1) {
@@ -80,19 +100,42 @@ export function blindSpans(masked, net, route, core, state = {}) {
           continue
         }
         const xs = paths[path.slice(0, i + 1).join('/')]
-        if (xs?.length >= 3)
+        if (xs?.length >= 3) {
+          const durations = refined[path.slice(0, i + 1).join('/')]
+          const stable = start + adjusted + spanCorrection(durations, adjusted, core)
+          const short = start + recent + spanCorrection(durations?.slice(-3), recent, core)
+          const fast = Math.round((stable + short) / 2)
           targets[i] = {
             base: start + seconds,
             trial: start + seconds + spanCorrection(xs, seconds, core),
-            refined:
-              start + adjusted + spanCorrection(refined[path.slice(0, i + 1).join('/')], adjusted, core),
+            line,
+            refined: stable,
+            fast,
+            adaptive: stable + Math.round((weight * (fast - stable)) / 1000),
           }
+        }
       }
-      chain.push({ origin: r.id, index: 0, path, targets, center, start, issued: r.received, residual })
+      chain.push({
+        pathDest: r.dest,
+        origin: r.id,
+        index: 0,
+        path,
+        targets,
+        center,
+        start,
+        issued: r.received,
+        residual,
+      })
       issued.set(r.id, { chain, tick: r.received })
       if (prior) issued.delete(match.origin)
     }
-    for (const { key, elapsed, residual, segment, elapsedFromStart } of updates) {
+    for (const { key, elapsed, residual, segment, elapsedFromStart, dest, saved } of updates) {
+      if (saved != null) {
+        const h = (gains[dest] ??= [])
+        h.push(saved)
+        if (h.length > 60) h.shift()
+        continue
+      }
       if (segment) {
         const xs = (refined[segment] ??= [])
         xs.push(elapsedFromStart)
@@ -126,10 +169,16 @@ export function compareBlindSpans(rows, net, route, core, report) {
   )
   const stats = (xs) =>
     Object.fromEntries(
-      ['base', 'trial', 'refined'].map((k) => [k, report(xs.map((p) => Math.abs(rows[p.id].at - p[k])))]),
+      ['base', 'trial', 'refined', 'adaptive'].map((k) => [
+        k,
+        report(xs.map((p) => Math.abs(rows[p.id].at - p[k]))),
+      ]),
     )
   return {
     all: stats(forecasts),
+    byLine: Object.fromEntries(
+      Object.entries(Object.groupBy(forecasts, (p) => p.line)).map(([line, xs]) => [line, stats(xs)]),
+    ),
     byStops: Object.fromEntries(
       Object.entries(Object.groupBy(forecasts, (p) => p.i)).map(([i, xs]) => [i, stats(xs)]),
     ),

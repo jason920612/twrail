@@ -45,6 +45,8 @@ test('incremental masked multi-stop forecasts equal replay including overlapping
       base: Math.abs(p.base - rows[p.id].at),
       trial: Math.abs(p.trial - rows[p.id].at),
       refined: Math.abs(p.refined - rows[p.id].at),
+      line: metroLines[0],
+      adaptive: Math.abs(p.adaptive - rows[p.id].at),
     })),
   )
   assert.equal(blindLiveStats(state).near.n, 5)
@@ -74,4 +76,36 @@ test('the live scorer checks the original receipt at the 60 second boundary', ()
     b = run(shifted(160001))
   assert.equal(a.scores.length, 5)
   assert.equal(b.scores.length, 4)
+})
+test('recent weight is shrunk and limited, and only paired forecasts enter comparison', () => {
+  assert.equal(core.recentWeight(0, 60), 0)
+  assert.equal(core.recentWeight(40, 60), 500)
+  assert.equal(core.recentWeight(100, 60), 1000)
+  const historical = { i: 2, base: 70, trial: 65, refined: 60 }
+  const scores = [
+    historical,
+    { ...historical, line: 'A', refined: 16, adaptive: 14 },
+    { ...historical, line: 'B', refined: 15, adaptive: 17 },
+  ]
+  const result = blindLiveStats({ scores })
+  assert.equal(result.n, 3)
+  assert.equal(result.comparison.n, 2)
+  assert.equal(result.comparison.before.mae, 15.5)
+  assert.equal(result.byLine.A.after.hits, 1)
+  assert.equal(result.byLine.B.before.hits, 1)
+  assert.equal(result.byLine.B.after.hits, 0)
+})
+test('only past gains for the same destination can shift a newly issued estimate', () => {
+  const masked = batchInputs([{ day, station: 'A', next: 'B', dest: 'D', at: 6009, received: 6200 }], core)
+  function predict(gains) {
+    const durations = [...Array(12).fill(200), 260, 260, 260]
+    const state = { gains, paths: { 'A/B/C': durations }, refined: { 'A/B/C': durations } }
+    blindSpans(masked, net, route, core, state)
+    return state.issued[0][1].chain[0].targets[2]
+  }
+  const off = predict({ D: [-10], C: [100] })
+  assert.equal(off.adaptive, off.refined)
+  const on = predict({ D: [100] })
+  assert.equal(on.adaptive, on.fast)
+  assert.ok(on.adaptive > off.adaptive)
 })

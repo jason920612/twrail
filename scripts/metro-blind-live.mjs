@@ -40,6 +40,7 @@ export function updateBlindLive(state, raw, day, when, net, route, core) {
       base: Math.abs(at - p.base),
       trial: Math.abs(at - p.trial),
       refined: Math.abs(at - p.refined),
+      ...(p.adaptive == null ? {} : { line: p.line, adaptive: Math.abs(at - p.adaptive) }),
     })
   }
   state.at = when
@@ -53,18 +54,36 @@ export function blindLiveStats(state) {
   if (!xs?.length) return
   const summarize = (rows) => {
     if (!rows.length) return
-    const stats = (k) => {
-      const errors = rows.map((x) => x[k]).sort((a, b) => a - b)
+    const stats = (k, subset = rows) => {
+      const errors = subset.map((x) => x[k]).sort((a, b) => a - b)
       return {
         mae: +(errors.reduce((s, x) => s + x, 0) / errors.length).toFixed(2),
         hits: errors.filter((x) => x <= 15).length,
         p95: errors[Math.ceil(errors.length * 0.95) - 1],
       }
     }
-    return { n: rows.length, base: stats('base'), trial: stats('trial'), refined: stats('refined') }
+    const paired = rows.filter((r) => Number.isFinite(r.adaptive))
+    const comparison = paired.length
+      ? { n: paired.length, before: stats('refined', paired), after: stats('adaptive', paired) }
+      : undefined
+    return {
+      comparison,
+      n: rows.length,
+      base: stats('base'),
+      trial: stats('trial'),
+      refined: stats('refined'),
+    }
   }
   return {
     ...summarize(xs),
+    byLine: Object.fromEntries(
+      Object.entries(
+        Object.groupBy(
+          xs.filter((x) => x.line && Number.isFinite(x.adaptive)),
+          (x) => x.line,
+        ),
+      ).map(([line, items]) => [line, summarize(items).comparison]),
+    ),
     near: summarize(xs.filter((x) => x.i < 5)),
     far: summarize(xs.filter((x) => x.i >= 5)),
   }

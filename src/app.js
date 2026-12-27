@@ -2457,6 +2457,33 @@ function metroCard() {
               '偏差 P95',
               [multi.base, multi.trial, multi.refined].map((x) => x.p95).join(' → ') + ' 秒',
             ) +
+            (multi.comparison
+              ? '<h4>短期自動調權 · ' +
+                multi.comparison.n +
+                ' 筆同批比較</h4>' +
+                group('原估計', metric(multi.comparison.before, multi.comparison.n)) +
+                group('依目的地調權', metric(multi.comparison.after, multi.comparison.n)) +
+                group(
+                  '偏差 P95',
+                  multi.comparison.before.p95 + ' → ' + multi.comparison.after.p95 + ' 秒',
+                ) +
+                (Object.keys(multi.byLine || {}).length
+                  ? '<details><summary>各線 15 秒內比例</summary>' +
+                    Object.entries(multi.byLine)
+                      .map(([line, c]) =>
+                        group(
+                          esc(line) + ' · ' + c.n + ' 筆',
+                          ((100 * c.before.hits) / c.n).toFixed(1) +
+                            '% → ' +
+                            ((100 * c.after.hits) / c.n).toFixed(1) +
+                            '%',
+                        ),
+                      )
+                      .join('') +
+                    '</details>'
+                  : '') +
+                '<p>最近 3 趟有助降低偏差時，才提高短期估計的比重。下方分站數仍比較逐站相加與起點校正。</p>'
+              : '') +
             [multi.near, multi.far]
               .map((x, i) =>
                 x
