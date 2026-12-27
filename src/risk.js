@@ -38,21 +38,19 @@ function calibratedRisk(bins, regime, age, hazard, core) {
   }
   return 1 - (1 - y) * Math.exp(-(age - x) * hazard)
 }
-export function assess(state, now, model, core, validation) {
+export function assess(state, now, _model, core, validation) {
   const age = Math.max(0, (now - (state.at || 0)) / 60000)
   const bucket = ages.find((t) => age < t) || 160
   const rank = state.rapid || 0
   const regime = rank > 0.2 ? 'volatile' : 'normal'
   const key = 'interval15-' + bucket + '-' + regime
   const { miss = 0, n = 0 } = state.bins?.[key] || {}
-  const errors = Object.entries(model.sections)
-    .filter(([k]) => k.startsWith('TRA:'))
-    .flatMap(([, v]) => v.errors)
-  const noise = errors.length ? errors.filter((e) => e > 15).length / errors.length : 0.12
+  // Preserve the cold-start prior. Variation in the time between TDX
+  // downloads is not evidence that trains changed speed.
   const delays = Object.values(state.delays || {})
   const disrupted = delays.filter((d) => Math.abs(d) >= 10).length / Math.max(1, delays.length)
   const validated = validation?.n >= 5 ? validation.recentMiss : 0
-  const hazard = 0.021 + validated * 0.07 + 0.06 * rank + 0.02 * noise + 0.06 * disrupted
+  const hazard = 0.0234 + validated * 0.07 + 0.06 * rank + 0.06 * disrupted
   const estimate = calibratedRisk(state.bins, regime, age, hazard, core)
   // Unobserved changes accumulate even in a previously stable network.
   const risk = state.at ? Math.max(estimate, 1 - Math.exp(-age / 90)) : 1
@@ -82,7 +80,9 @@ export function record(state, snap, decision, comparison, outcomes = []) {
   let miss = 0,
     n = 0
   const delays = {}
+  const expired = new Set(comparison?.at === snap.at ? comparison.unconfirmed?.map((x) => x.id) : [])
   for (const t of snap.rows) {
+    if (expired.has(t.id)) continue
     delays[t.id] = t.delay
     if (!comparison && state.delays?.[t.id] != null && decision.age < 180) {
       n++

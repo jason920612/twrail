@@ -647,6 +647,7 @@ function render() {
   }
   if (tab === 4) {
     const m = w ? w.model : data.model
+    const sections = Object.entries(m.sections).filter(([k]) => w || k.startsWith('TRA:') !== jp)
     el.innerHTML =
       (w ? '<div id="minuteExperiment">' + minuteCard() + '</div>' : '') +
       replayCard() +
@@ -659,14 +660,18 @@ function render() {
       card(
         stats(stat('模型版本', 'v' + m.version), stat('觀測樣本', m.samples)) +
           group('區間觀測間隔平均誤差', m.tests ? m.mae.toFixed(1) + ' 秒' : '等待重複觀測') +
-          '<p>依車種與站間區段學習行駛秒數。候選估計在下一次觀測誤差較低時才採用。</p>',
+          (w
+            ? '<p>依車種與站間區段學習行駛秒數。候選估計在下一次觀測誤差較低時才採用。</p>'
+            : jp
+              ? '<p>即時模式的上方統計合併台日觀測。以下只列關西的站間觀測間隔。</p>'
+              : '<p>即時模式的上方統計合併台日觀測。下方台鐵秒數是兩批回報的間隔，不用來推算行車時間。缺少有效動態時依班表與可用誤點推估。</p>'),
       ) +
       card(
         stats(stat('運行中', list.length), stat('有延誤紀錄', list.filter((v) => v.t.delay > 0).length)),
       ) +
       group('推估受前車影響', list.filter((v) => v.t.constraint).length + ' 班') +
-      group('已學習區間', Object.keys(m.sections).length + ' 組') +
-      (Object.entries(m.sections)
+      group(!jp && !w ? '台鐵回報間隔' : '已學習區間', sections.length + ' 組') +
+      (sections
         .sort((a, b) => b[1].n - a[1].n)
         .slice(0, 60)
         .map(([k, s]) => {
@@ -806,9 +811,28 @@ function radarList() {
   if (!el) return
   const center = view.map.getCenter().toArray()
   const items = list.filter(matches).sort((a, b) => distance(a.p, center) - distance(b.p, center))
+  const inactive =
+    !w &&
+    !jp &&
+    !filter &&
+    !line &&
+    query.trim() &&
+    !items.some((v) => v.t.id === query.trim()) &&
+    data?.intervalScore?.latest?.unconfirmed?.find((x) => x.id === query.trim())
   el.innerHTML =
     alertButton() +
-    group('運行中列車', items.length + ' 班 · 依距離排序') +
+    (inactive
+      ? card(
+          '<h3>' +
+            esc(inactive.id) +
+            ' 次 · 終點狀態未確認</h3>' +
+            group('最近回報站點', name(inactive.station)) +
+            group('批次時間', hh(localTime(data.intervalScore.latest.at, false))) +
+            group('班表加回報誤點的終點時間', hh(inactive.end)) +
+            '<p>回報時已超過這個時間，無法確認列車是否仍在行駛。</p>',
+        )
+      : '') +
+    (inactive && !items.length ? '' : group('運行中列車', items.length + ' 班 · 依距離排序')) +
     (items
       .map(({ t, a, b, speed }) =>
         btn(
@@ -830,7 +854,7 @@ function radarList() {
           t.id,
         ),
       )
-      .join('') || empty('目前沒有符合條件的列車'))
+      .join('') || (inactive ? '' : empty('目前沒有符合條件的列車')))
 }
 const duration = (s) =>
   s < 60 ? s + ' 秒' : Math.floor(s / 60) + ' 分' + (s % 60 ? ' ' + (s % 60) + ' 秒' : '')
@@ -2736,6 +2760,15 @@ function intervalCard() {
       '<h3>台鐵 · 分鐘資料推算</h3>' +
         group('本批採用 / 收到', m.latest.accepted + ' / ' + m.latest.received + ' 筆') +
         group('其中通過不停靠', m.latest.passing + ' 筆') +
+        (m.latest.unconfirmed?.length
+          ? '<details><summary>已過推估終點時間 · ' +
+            m.latest.unconfirmed.length +
+            ' 筆</summary>' +
+            m.latest.unconfirmed
+              .map((x) => group(esc(x.id) + ' 次 · ' + name(x.station), hh(x.end)))
+              .join('') +
+            '<p>列出回報站與班表加誤點的終點時間。回報未到終點，無法確認實際抵達時間。這些紀錄不計入全網延誤占比。</p></details>'
+          : '') +
         (m.n
           ? group('跨站比較', m.n + ' 筆') +
             group('沿用誤點 · 區間外偏差', avg(m.carry)) +

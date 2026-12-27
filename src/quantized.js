@@ -203,6 +203,7 @@ export function updateFilter(filter, trips, snap, core, route) {
   const latest = (filter.latest = {
     at: snap.at,
     received: snap.rows.length,
+    unconfirmed: [],
     accepted: 0,
     passing: 0,
     n: 0,
@@ -239,6 +240,11 @@ export function updateFilter(filter, trips, snap, core, route) {
     if (!t || !Number.isInteger(row.delay) || row.delay < 0 || row.delay > 240) continue
     const point = reportPoint(t, row.station, route, core)
     if (!point) continue
+    // A repeated upstream station may survive several downloads after
+    // scheduled service. Keep it searchable without asserting an arrival.
+    const end = t.calls.at(-1)[2] + row.delay * 60
+    if (point.index < t.calls.length - 1 && end < tod)
+      latest.unconfirmed.push({ id: row.id, station: row.station, end, minute: row.delay })
     const { index, arr, dep, offset } = point
     const s = row.station
     if (tod < arr + row.delay * 60 - 180 || tod > dep + row.delay * 60 + 1800) continue

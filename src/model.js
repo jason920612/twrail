@@ -1,10 +1,12 @@
-// Online per-section travel time estimator. Only consecutive observed station calls qualify.
+// Consecutive location reports measure observation intervals. For TRA
+// this is diagnostic only: batch spacing must never determine runtime.
 export function observe(model, rows, received, rail) {
   for (const { id, station, kind, line, dir, at = received } of rows) {
     if (!station) continue
-    const prev = model.last[id]
+    const keyId = kind === 'TRA' ? 'TRA:' + id : id
+    const prev = model.last[keyId]
     if (prev && at <= prev.at) continue
-    model.last[id] = { station, at, kind, line, dir }
+    model.last[keyId] = { station, at, kind, line, dir }
     if (!prev || prev.station === station || prev.kind !== kind) continue
     const sec = Math.round((at - prev.at) / 1000)
     if (sec < 25 || sec > 1800) continue

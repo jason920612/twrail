@@ -168,18 +168,8 @@ function rawTrips(data, jp, net, route, core) {
         }
       }
       const calls = t.calls.map(([s, a, d]) => [s, a + Math.round(delay * 60), d + Math.round(delay * 60)])
-      for (let i = 1; i < calls.length; i++) {
-        const [s, a, d] = calls[i],
-          [u, , depart] = calls[i - 1]
-        const m = data.model.sections['TRA:' + u + '-' + s]
-        if (m && a > depart && a - depart <= 14400) {
-          const diff = core.forecast(a - depart, m.value, Math.min(100, m.n), 0) - (a - depart)
-          for (let j = i; j < calls.length; j++) {
-            calls[j][1] += diff
-            calls[j][2] += diff
-          }
-        }
-      }
+      // TDX snapshot spacing reflects the download policy. Without a
+      // usable delay state, retain scheduled running times.
       return {
         ...t,
         calls,
