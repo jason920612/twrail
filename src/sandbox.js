@@ -1,3 +1,4 @@
+import { maxSpeed } from './toei.js'
 import { buildTrack, curveLimit } from './construction.js'
 import { refreshDemand, dispatchCompany, boardPassengers, settle } from './operator.js'
 import { clamp, locate, pose } from './engine.js'
@@ -219,7 +220,8 @@ export function speedLimit(w, t, c) {
       : flags.weather
         ? 240
         : 340
-  if (flags.wear && c.wear >= 100) limit = 130
+  if (t.toei) limit = Math.round(maxSpeed(t) * (flags.weather ? 0.8 : 1))
+  if (flags.wear && c.wear >= 100) limit = Math.min(limit, 130)
   return limit
 }
 export function timetable(w, ids, start, route, repeat, minutes, cars) {

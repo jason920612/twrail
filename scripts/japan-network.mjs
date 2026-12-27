@@ -5,7 +5,7 @@ import { distance } from '../src/engine.js'
 
 const folder = 'N02-25_GML/UTF-8/N02-25_'
 const file = (k) => folder + k + '.geojson'
-async function mlit() {
+export async function mlit(owner = '西日本旅客鉄道') {
   const layers = ['Station', 'RailroadSection']
   if (!layers.every((k) => existsSync('local/' + file(k)))) {
     const zip = await fetch('https://nlftp.mlit.go.jp/ksj/gml/data/N02/N02-25/N02-25_GML.zip')
@@ -15,7 +15,7 @@ async function mlit() {
   }
   return layers.map((k) =>
     JSON.parse(readFileSync('local/' + file(k)))
-      .features.filter((f) => f.properties.N02_004 === '西日本旅客鉄道')
+      .features.filter((f) => f.properties.N02_004 === owner)
       .map((f) => ({
         name: f.properties.N02_005,
         line: f.properties.N02_003,
@@ -44,7 +44,7 @@ function center(path) {
 }
 // N02 represents a station by a short line. Connect its two endpoints
 // through the common station centre, including interchange platforms.
-function trace(sections, lines, stops) {
+export function trace(sections, lines, stops) {
   const graph = new Map()
   function link(a, b, path) {
     if (!graph.has(a)) graph.set(a, [])
@@ -101,6 +101,7 @@ function trace(sections, lines, stops) {
       edges[a + '-' + b] ??= between(a, b)
     }
   }
+  if (!stops['0467']) return edges
   // This 2026 station postdates N02-25. Project its approximate centre onto
   // the 2025 alignment between Himeji and Agaho.
   const path = between('0452', '0453')

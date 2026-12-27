@@ -3,7 +3,7 @@ import { savedNames, saveWorld, readWorld } from './saves.js'
 import { market, account } from './operator.js'
 import { useGrowth } from './quantized.js'
 import { cockpit, clearCab, setLever } from './cab.js'
-import { isJapan, corridors } from './japan.js'
+import { inRegion, corridors } from './japan.js'
 import './style.css'
 import {
   createElement,
@@ -78,6 +78,7 @@ let original,
   selected = '',
   tab = 0,
   jp = false,
+  tokyo = false,
   mode = '3d',
   w = null,
   now = 0,
@@ -117,7 +118,12 @@ function trackPlan(index) {
     walkTo: item.walkTo,
     finish: item.arrival,
   }
-  view.journey(item.legs.map((l) => route(l.origin, l.s, trips.find((t) => t.id === l.id)?.coast).points))
+  view.journey(
+    item.legs.flatMap((l) => {
+      const t = trips.find((t) => t.id === l.id)
+      return l.via.slice(1).map((s, i) => route(l.via[i], s, t?.coast).points)
+    }),
+  )
   $('#journey').hidden = false
   showTrip()
 }
@@ -142,7 +148,9 @@ function showTrip() {
     return
   }
   const t = trips.find((t) => t.id === leg.id)
-  const call = t?.calls.find(([s]) => s === leg.s)
+  const call = t?.calls.find(
+    ([s, , , seq]) => s === leg.s && (leg.arrivalSequence == null || leg.arrivalSequence === seq),
+  )
   if (call) leg.arr = call[1]
   if (now >= leg.arr) {
     j.index++
@@ -155,7 +163,14 @@ function showTrip() {
     j.warn = true
     toast('即將抵達 ' + net.stops[leg.s].name + '，請準備下車')
   }
-  const transfer = next && trips.find((t) => t.id === next.id)?.calls.find(([s]) => s === next.origin)
+  const transfer =
+    next &&
+    trips
+      .find((t) => t.id === next.id)
+      ?.calls.find(
+        ([s, , , seq]) =>
+          s === next.origin && (next.boardingSequence == null || next.boardingSequence === seq),
+      )
   if (transfer) next.start = transfer[2]
   let warning = ''
   if (next && leg.arr + j.walk > next.start) {
@@ -251,28 +266,35 @@ function setNet(n) {
   stopJourney()
   net = n
   route = geometry(n)
+  if (w?.tokyo) route.toeiFares = w.fares
   view.setNet(n)
 }
 function region(value) {
-  jp = value
-  $('#region').value = jp ? 'jp' : 'tw'
-  station = from = jp ? '0402' : '1000'
-  to = jp ? '0416' : '3300'
+  tokyo = value === 'tokyo'
+  jp = tokyo || value === 'jp'
+  $('#region').value = value
+  station = from = tokyo ? 'JT301' : jp ? '0402' : '1000'
+  to = tokyo ? 'JT306' : jp ? '0416' : '3300'
   line = ''
   filter = query = planHTML = ''
   if (!net.stops[from]) from = Object.keys(net.stops).find(belongs)
   if (!net.stops[to]) to = from
   view.fly(net.stops[from].p, 11.9)
 }
-const belongs = (s) => s.startsWith('X') || isJapan(s) === jp
+const belongs = (s) => inRegion(s, jp, tokyo)
 const name = (s) => esc(net.stops[s]?.name || s)
+const platformName = (s) => (net.stops[s]?.code ? esc(net.stops[s].code) + ' ' : '') + name(s)
 const lines = () => Object.keys(net.lines).filter((l) => belongs(net.lines[l][0]))
 function choose(k, v) {
   return select(
     k,
     Object.keys(net.stops)
       .filter(belongs)
-      .map((s) => [s, (net.stops[s].metro ? '捷運 · ' : '') + net.stops[s].name]),
+      .map((s) => [
+        s,
+        (net.stops[s].code ? net.stops[s].code + ' · ' : net.stops[s].metro ? '捷運 · ' : '') +
+          net.stops[s].name,
+      ]),
     v,
   )
 }
@@ -283,13 +305,17 @@ const source = () =>
     ? '沙盒模擬'
     : !live
       ? '歷史 / 推演'
-      : data?.snap?.rows
-        ? jp
-          ? 'JR 區間推估'
-          : 'TDX 校正'
-        : data?.snap?.prior
-          ? '模型推估'
-          : '班表推估'
+      : tokyo
+        ? data?.snap?.at
+          ? '都營動態與班表'
+          : '都營班表推估'
+        : data?.snap?.rows
+          ? jp
+            ? 'JR 區間推估'
+            : 'TDX 校正'
+          : data?.snap?.prior
+            ? '模型推估'
+            : '班表推估'
 function clear() {
   clearCab()
   selected = follow = ''
@@ -313,7 +339,14 @@ function pick(id, fly = true) {
 async function load() {
   const key = ++request
   try {
-    const res = await fetch('/api/rail?region=' + (jp ? 'jp' : 'tw') + '&at=' + Math.round(at))
+    const res = await fetch(
+      '/api/rail?region=' +
+        (tokyo ? 'tokyo' : jp ? 'jp' : 'tw') +
+        '&at=' +
+        Math.round(at) +
+        '&live=' +
+        Number(live),
+    )
     const d = await res.json()
     if (key !== request || w) return
     if (!res.ok) throw Error(d.issue)
@@ -412,10 +445,13 @@ function render() {
       ) +
       btn('plan', ico(Search) + '搜尋班次', 'full primary') +
       '<p>' +
-      (jp
-        ? 'JR 西日本依當前區間推演，停靠與時間僅供模擬。'
-        : '使用當前時間及當日班表，北捷依近期進站資料推演，最多轉乘兩次。') +
-      ' 票價為距離試算，轉乘指標為時間餘裕估計。</p><div id="plans">' +
+      (tokyo
+        ? '東京都交通局班表及動態推算，票價取自 GTFS，限都營路網內。'
+        : jp
+          ? 'JR 西日本依當前區間推演，停靠與時間僅供模擬。'
+          : '使用當前時間及當日班表，北捷依近期進站資料推演，最多轉乘兩次。') +
+      (jp ? '' : ' 票價為距離試算。') +
+      '轉乘指標為時間餘裕估計。</p><div id="plans">' +
       planHTML +
       '</div>'
   }
@@ -469,9 +505,19 @@ function render() {
         )
         .join('')
   }
+  if (tab === 4 && tokyo && !w) {
+    el.innerHTML =
+      tokyoCard() +
+      card(
+        stats(stat('運行中', list.length), stat('營運路線', lines().length)) +
+          '<p>依車站和路線學習回報偏差，每組至少五筆且歷史測試有改善才套用校正。尚無獨立到站秒數。</p>',
+      )
+    return
+  }
   if (tab === 4) {
     const m = w ? w.model : data.model
     el.innerHTML =
+      tokyoCard() +
       precisionCard() +
       intervalCard() +
       metroCard() +
@@ -512,11 +558,16 @@ function render() {
   if (tab === 5) el.innerHTML = controls()
   if (tab === 6)
     el.innerHTML =
+      tokyoCard() +
       riskCard() +
       metroCard() +
       card(
         '<h3>' +
-          (jp ? 'JR 西日本 · 關西 ' + Object.keys(corridors).length + ' 線' : '台灣鐵路 · 高鐵與北捷') +
+          (tokyo
+            ? '東京都交通局 · 6 線'
+            : jp
+              ? 'JR 西日本 · 關西 ' + Object.keys(corridors).length + ' 線'
+              : '台灣鐵路 · 高鐵與北捷') +
           '</h3>' +
           group('班次資料', trips.length + ' 筆') +
           group('資料日期', esc(data.day)) +
@@ -528,12 +579,11 @@ function render() {
             : '') +
           group(
             '動態來源',
-            esc(
-              data.snap?.issue ||
-                (data.snap?.at ? new Date(data.snap.at).toLocaleTimeString() : '無歷史快照'),
-            ),
+            esc(data.snap?.issue || (data.snap?.at ? hh(localTime(data.snap.at, jp)) : '無歷史快照')),
           ) +
-          '<p>台鐵 ODS 每日班表 · TDX 即時動態<br>TDX 依風險自動校正<br>JR 西日本列車走行位置 · 每分鐘更新<br>日本路網加工自國土交通省「國土數值情報」鐵道資料 N02-25<br>地圖與路網 © OpenStreetMap 貢獻者</p>',
+          (tokyo
+            ? '<p>班表與列車動態 © 東京都交通局 · ODPT，CC BY 4.0<br>路網加工自國土交通省 N02-25<br>地圖 © OpenStreetMap 貢獻者</p>'
+            : '<p>台鐵 ODS 每日班表 · TDX 即時動態<br>TDX 依風險自動校正<br>JR 西日本列車走行位置 · 每分鐘更新<br>日本路網加工自國土交通省「國土數值情報」鐵道資料 N02-25<br>地圖與路網 © OpenStreetMap 貢獻者</p>'),
       ) +
       card(
         '<h3>位置精度</h3><p>列車沿近似軌跡推算。模型、股道與月台為示意。JR 區間內位置與延伸班次為模擬，不能作為搭乘依據。</p>',
@@ -598,32 +648,36 @@ function plan() {
           '<div class="between"><b>' +
             hh(r.arrival).slice(0, 5) +
             ' 抵達</b><small>' +
-            (jp
-              ? '票價待查'
-              : r.legs.every((l) => l.kind === '高鐵')
-                ? '標準對號 NT$' + r.price
-                : '約 NT$' + r.price) +
+            (tokyo && r.legs.every((l) => l.fare != null && l.origin.startsWith('JT')) && r.price > 0 && !w
+              ? '約 ¥' + r.price
+              : jp
+                ? '票價待查'
+                : r.legs.every((l) => l.kind === '高鐵')
+                  ? '標準對號 NT$' + r.price
+                  : '約 NT$' + r.price) +
             '</small></div>' +
             r.legs
               .map(
                 (l) =>
-                  (l.walkFrom ? '<p>步行轉乘 ' + name(l.walkFrom) + ' → ' + name(l.origin) + '</p>' : '') +
+                  (l.walkFrom
+                    ? '<p>步行轉乘 ' + platformName(l.walkFrom) + ' → ' + platformName(l.origin) + '</p>'
+                    : '') +
                   '<div class="path">' +
-                  esc(l.kind) +
+                  esc(tokyo && l.line ? l.line : l.kind) +
                   ' ' +
                   esc(l.id) +
                   '<p>' +
                   hh(l.start).slice(0, 5) +
                   ' ' +
-                  name(l.origin) +
+                  platformName(l.origin) +
                   ' → ' +
-                  name(l.s) +
+                  platformName(l.s) +
                   '</p>' +
                   (l.chance < 100 ? '<small class="warn">轉乘餘裕 ' + l.chance + ' / 100</small>' : '') +
                   '</div>',
               )
               .join('') +
-            (r.walkTo ? '<p>步行至 ' + name(r.walkTo) + ' · ' + walk / 60 + ' 分鐘</p>' : '') +
+            (r.walkTo ? '<p>步行至 ' + platformName(r.walkTo) + ' · ' + walk / 60 + ' 分鐘</p>' : '') +
             btn('track', '地圖與到站提醒', 'full', index),
         ),
       )
@@ -659,19 +713,29 @@ function detail() {
       btn('follow', '自由', '', ''),
     ) +
     '<p>' +
-    (t.hsr && !w
-      ? '台灣高鐵 · 班表推估'
-      : t.metro && !w
-        ? '北捷進站推算 · 暫編識別碼'
-        : w || jp || t.observed
-          ? source()
-          : data?.snap?.prior
-            ? '模型推估'
-            : '班表推估') +
+    (t.toei && !w
+      ? t.realtime
+        ? '都營 GTFS 動態'
+        : '都營班表推估'
+      : t.hsr && !w
+        ? '台灣高鐵 · 班表推估'
+        : t.metro && !w
+          ? '北捷進站推算 · 暫編識別碼'
+          : w || jp || t.observed
+            ? source()
+            : data?.snap?.prior
+              ? '模型推估'
+              : '班表推估') +
     ' · ' +
     t.cars +
     ' 節示意編組' +
     (w && t.operator ? ' · ' + esc(t.operator) + ' 鐵路' : '') +
+    (t.toei && !w ? '<br>下一站公告到站 ' + hh(t.calls[v.i + 1][1]) : '') +
+    (t.toei && t.measured && !w
+      ? '<br>車輛回報 ' +
+        hh(localTime(t.measured * 1000, true)) +
+        (t.uncertainty ? ' · 來源不確定度 ' + t.uncertainty + ' 秒' : '')
+      : '') +
     (jp && t.dest
       ? '<br>' + esc(t.line) + ' · 往 ' + esc(t.dest) + ' · 模擬至 ' + name(t.calls.at(-1)[0])
       : '') +
@@ -717,7 +781,10 @@ function telemetry() {
     return
   }
   $('#telemetry').innerHTML =
-    stats(stat('推估 km/h', Math.round(v.speed * 3.6)), stat('推估到站', hh(v.t.calls[v.i + 1][1]))) +
+    stats(
+      stat('推估 km/h', Math.round(v.speed * 3.6)),
+      stat('推估到站', hh((v.t.motion || v.t.calls)[v.i + 1][1])),
+    ) +
     (!w && v.t.bounds ? '<p>推估範圍 ' + v.t.bounds[v.i + 1].map(hh).join(' – ') + '</p>' : '') +
     (w
       ? '<small>載客 ' +
@@ -888,7 +955,7 @@ function create() {
       field(
         '世界名稱',
         '<input id="worldName" maxlength="32" value="' +
-          (jp ? '京都線' : '環島鐵路') +
+          (tokyo ? '都營東京' : jp ? '京都線' : '環島鐵路') +
           ' ' +
           (saves.length + 1) +
           '">',
@@ -908,7 +975,8 @@ function enter(world) {
   now = w.now
   trips = w.trips
   setNet(w.net)
-  region(jp)
+  region(w.tokyo ? 'tokyo' : jp ? 'jp' : 'tw')
+  if (w.tokyo) route.toeiFares = w.fares
   station = from
   refresh()
   openTab(5)
@@ -1012,7 +1080,7 @@ async function back(resetRegion = false) {
   at = Date.now()
   rate = 1
   setNet(original)
-  if (resetRegion) region($('#region').value === 'jp')
+  if (resetRegion) region($('#region').value)
   ready = false
   data = null
   trips = []
@@ -1122,6 +1190,8 @@ document.addEventListener('click', async (e) => {
       w?.model || data.model,
     )
     $('dialog').close()
+    next.tokyo = tokyo
+    if (tokyo) next.fares = route.toeiFares
     enter(next)
   }
   if (act === 'save' && w) {
@@ -1433,6 +1503,18 @@ function riskCard() {
   )
 }
 
+function tokyoCard() {
+  if (!tokyo || w || !data.toeiStats) return ''
+  const s = data.toeiStats
+  return card(
+    '<h3>東京都交通局 · 回報校正</h3>' +
+      group('動態更新 / 班表版本', trips.filter((t) => t.realtime).length + ' 班 / ' + esc(data.version)) +
+      group('已核對 / 等待後續回報', s.n + ' / ' + s.pending) +
+      group('已學習站點與路線', s.groups + ' 組') +
+      (s.n ? group('原始 / 校正後平均偏差', s.baseline + ' / ' + s.mae + ' 秒') : '') +
+      '<p>預測提前 1 至 5 分鐘鎖定，與來源標註不確定度 30 秒以內的後續回報比較。未列入實際到站達標率。</p>',
+  )
+}
 function precisionCard() {
   if (w || !data.precision) return ''
   const p = data.precision

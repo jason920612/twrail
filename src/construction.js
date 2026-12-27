@@ -1,5 +1,5 @@
 import { distance } from './engine.js'
-import { isJapan } from './japan.js'
+import { inRegion } from './japan.js'
 
 const mix = (a, b, f) => a.map((x, i) => x + (b[i] - x) * f)
 function smooth(vertices) {
@@ -31,7 +31,7 @@ function smooth(vertices) {
 }
 export function previewTrack(w, { from, to, name, type, points = [] }) {
   const net = w.net
-  const valid = (id) => net.stops[id] && (id.startsWith('X') || isJapan(id) === w.jp)
+  const valid = (id) => net.stops[id] && inRegion(id, w.jp, w.tokyo)
   if (!w.flags.build) return { error: '請先開啟自由建設' }
   if (!valid(from) || (to && !valid(to))) return { error: '請選擇同一地區的車站' }
   if (to && (from === to || net.edges[from + '-' + to] || net.edges[to + '-' + from]))

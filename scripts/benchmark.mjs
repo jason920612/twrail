@@ -1,3 +1,4 @@
+import { compareToei } from './toei-benchmark.mjs'
 import { study, distinctUpdates } from '../src/minute-study.js'
 import fs from 'node:fs'
 import { geometry } from '../src/engine.js'
@@ -130,7 +131,13 @@ const growth = Object.fromEntries(
 )
 console.log(
   JSON.stringify(
-    { tdx, growth, tracked: measure(records), beforeTracking: measure(distinctUpdates(blind)) },
+    {
+      tokyo: compareToei(route, core, report),
+      tdx,
+      growth,
+      tracked: measure(records),
+      beforeTracking: measure(distinctUpdates(blind)),
+    },
     null,
     2,
   ),

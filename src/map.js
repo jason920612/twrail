@@ -4,16 +4,19 @@ import maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import * as THREE from 'three'
 import { distance } from './engine.js'
+const tokyoColors = [null, '#ff7883', '#5eb9ff', '#b2d94e', '#ff75ae', '#f18bdc', '#6ae6a8']
 export const color = (t) =>
-  t.color
-    ? t.color
-    : t.kind.startsWith('區') || t.kind === '普通'
-      ? '#55ddff'
-      : t.kind === '莒光' || t.kind === '快速'
-        ? '#ffbd64'
-        : t.kind === '沙盒'
-          ? '#bb96ff'
-          : '#ff795e'
+  t.toei
+    ? tokyoColors[t.number]
+    : t.color
+      ? t.color
+      : t.kind.startsWith('區') || t.kind === '普通'
+        ? '#55ddff'
+        : t.kind === '莒光' || t.kind === '快速'
+          ? '#ffbd64'
+          : t.kind === '沙盒'
+            ? '#bb96ff'
+            : '#ff795e'
 const geo = (features) => ({ type: 'FeatureCollection', features })
 const feature = (type, coordinates, properties = {}) => ({
   type: 'Feature',
@@ -178,7 +181,10 @@ export function createMap(click) {
       geo(
         Object.entries(net.edges).map(([key, p]) =>
           feature('LineString', p, {
-            color: colors[key] || (key.startsWith('H') ? '#ff9a4e' : '#4bdac1'),
+            color:
+              (key.startsWith('JT') ? tokyoColors[+key[2]] : null) ||
+              colors[key] ||
+              (key.startsWith('H') ? '#ff9a4e' : '#4bdac1'),
           }),
         ),
       ),

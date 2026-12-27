@@ -1,3 +1,4 @@
+import { toeiNetwork } from './toei-network.mjs'
 import { hsrStations, hsrLine } from '../src/hsr.js'
 import { metroNetwork } from './metro-network.mjs'
 import { japanNetwork } from './japan-network.mjs'
@@ -209,6 +210,11 @@ const jp = await japanNetwork()
 Object.assign(edges, jp.edges)
 Object.assign(stops, jp.stops)
 Object.assign(lines, jp.lines)
+const tokyo = await toeiNetwork()
+Object.assign(edges, tokyo.edges)
+Object.assign(stops, tokyo.stops)
+Object.assign(lines, tokyo.lines)
+interchange.push(...tokyo.interchange)
 const metro = await metroNetwork()
 Object.assign(edges, await matchTracks(metro.stops, metro.lines, 14, true))
 Object.assign(stops, metro.stops)

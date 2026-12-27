@@ -147,3 +147,6 @@ export function japanPath(t, net) {
   if (end >= 0 && (end > 0 || t.station)) path = path.slice(0, end + 1)
   return { path, start, previous: order[idx - 1] || order[idx + 1] }
 }
+
+export const inRegion = (s, jp, tokyo = false) =>
+  s.startsWith('X') || (isJapan(s) === jp && s.startsWith('JT') === tokyo)

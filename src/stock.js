@@ -13,6 +13,7 @@ const profiles = {
 }
 function type(t) {
   if (t.hsr) return 'express'
+  if (t.toei) return t.number >= 5 ? 'compact' : 'metro'
   if (t.metro) return t.line === '文湖線' ? 'compact' : 'metro'
   if (t.kind.includes('自強') || ['太魯閣', '普悠瑪', '特急'].includes(t.kind)) return 'intercity'
   if (t.line) return 'jr'

@@ -1,3 +1,4 @@
+import { motionTimes } from './toei.js'
 import { japanPath } from './japan.js'
 import { interchanges } from './planner.js'
 export { plans } from './planner.js'
@@ -80,6 +81,11 @@ export function point(path, d) {
   return points[i].map((x, j) => points[i - 1][j] + (x - points[i - 1][j]) * f)
 }
 export function buildTrips(data, jp, net, route, core) {
+  if (data.tokyo) {
+    route.toeiFares = data.fares
+    for (const t of data.trains) t.motion = motionTimes(t, route, core)
+    return data.trains
+  }
   const runs = rawTrips(data, jp, net, route, core)
   return applyBias(jp ? runs : runs.concat(data.hsr || []), data.bias).concat(jp ? [] : data.metro || [])
 }
@@ -163,7 +169,7 @@ function rawTrips(data, jp, net, route, core) {
   })
 }
 export function locate(t, now, route, core) {
-  const c = t.calls
+  const c = t.motion || t.calls
   if (now < c[0][1] || now > c.at(-1)[2]) return
   let i = 0
   while (i < c.length - 2 && now >= c[i + 1][1]) i++

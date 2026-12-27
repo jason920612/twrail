@@ -554,3 +554,173 @@ test('survey is reversible, charges the curved distance and connects existing st
   assert.ok(limits.some((v, i) => i && v < 340 && v > limits[i + 1]))
   assert.equal(curveLimit(route('1000', '1010'), 0, 340, core), 340)
 })
+import { motionTimes, updateTrip, scoreToei, reportToei, maxSpeed } from './toei.js'
+test('Express passage adjusts motion without creating a passenger stop or changing published times', () => {
+  const t = {
+    day: 'D',
+    id: 'X',
+    number: 3,
+    calls: [
+      ['A', 0, 0, 1],
+      ['B', 120, 160, 3],
+      ['C', 300, 300, 4],
+    ],
+  }
+  const row = { at: 80, seq: 2, point: [139.005, 35], stopped: false, times: [[2, 80, 0, 30, true]] }
+  const snap = { at: 89, trips: { 'D/X': row } }
+  const path = () => ({
+    points: [
+      [139, 35],
+      [139.01, 35],
+    ],
+    arc: [0, 910],
+    len: 910,
+  })
+  const trip = updateTrip(t, snap, 0, null, core)
+  assert.deepEqual(motionTimes(trip, path, core), [
+    ['A', 0, 20],
+    ['B', 140, 160],
+    ['C', 300, 300],
+  ])
+  assert.equal(trip.calls.length, 3)
+  assert.equal(trip.calls[1][1], 120)
+  row.point = [139.005, 36]
+  assert.equal(motionTimes(updateTrip(t, snap, 0, null, core), path, core)[1][1], 120)
+  row.at = 90
+  assert.equal(updateTrip(t, snap, 0, null, core).passing, undefined)
+})
+import { timetable as toeiDay } from '../scripts/toei-static.mjs'
+import { inRegion } from './japan.js'
+test('Toei agency calendar applies exceptions and carries late trains into the following day', () => {
+  const feed = {
+    calendar: [
+      { service_id: 'work', start_date: '20260101', end_date: '20261231', monday: '1', tuesday: '1' },
+    ],
+    exceptions: [
+      { date: '20261229', service_id: 'work', exception_type: '2' },
+      { date: '20261229', service_id: 'holiday', exception_type: '1' },
+    ],
+    trips: [
+      {
+        service: 'work',
+        id: 'W',
+        calls: [
+          ['JT301', 86340, 86340],
+          ['JT302', 86520, 86520],
+        ],
+      },
+      {
+        service: 'holiday',
+        id: 'H',
+        calls: [
+          ['JT302', 200, 200],
+          ['JT303', 360, 360],
+        ],
+      },
+    ],
+  }
+  const trains = toeiDay(feed, Date.parse('2026-12-29T00:01:00+09:00'))
+  assert.deepEqual(
+    trains.map((t) => [t.id, t.day]),
+    [
+      ['W⁻', '20261228'],
+      ['H', '20261229'],
+    ],
+  )
+  assert.equal(trains[0].calls[0][1], -60)
+  assert.equal(trains[0].calls[1][1], 120)
+})
+test('Tokyo rail geometry and fares distinguish metro interchanges from train tracks', () => {
+  const tokyo = Object.entries(net.lines).filter(([, line]) => inRegion(line[0], true, true))
+  assert.equal(tokyo.length, 6)
+  assert.equal(new Set(tokyo.flatMap(([, line]) => line)).size, 149)
+  for (const [, line] of tokyo)
+    for (let i = 1; i < line.length; i++) {
+      assert.equal(route(line[i - 1], line[i]).sections.length, 1)
+      assert.ok(!inRegion(line[i], true, false))
+    }
+  const r = geometry(net)
+  r.toeiFares = { '301-306': 220, '301-204': 272, '210-204': 220 }
+  const one = {
+    id: 'S',
+    kind: '都營地下鐵',
+    number: 3,
+    toei: true,
+    calls: [
+      ['JT301', 100, 110, 1],
+      ['JT306', 600, 600, 2],
+    ],
+  }
+  const two = {
+    id: 'M',
+    kind: '都營地下鐵',
+    number: 2,
+    toei: true,
+    calls: [
+      ['JT210', 900, 901, 1],
+      ['JT204', 1100, 1100, 2],
+    ],
+  }
+  const result = plans([one, two], 'JT301', 'JT204', 0, r, core, 300)
+  assert.equal(result[0].price, 272)
+  assert.equal(result[0].legs[1].walkFrom, 'JT306')
+  one.calls[0][4] = 1
+  assert.equal(plans([one, two], 'JT301', 'JT204', 0, r, core, 300).length, 0)
+})
+test('Toei motion obeys physical caps even when published minute bins overlap', () => {
+  const t = {
+    number: 6,
+    calls: [
+      ['JT601', 100, 120, 1],
+      ['JT602', 120, 120, 2],
+      ['JT603', 120, 130, 3],
+    ],
+  }
+  const motion = motionTimes(t, route, core)
+  assert.equal(t.calls[1][1], 120)
+  for (let i = 1; i < motion.length; i++) {
+    const seconds = motion[i][1] - motion[i - 1][2],
+      len = route(motion[i - 1][0], motion[i][0]).len
+    assert.ok(len / seconds / 0.85 <= maxSpeed(t) / 10)
+  }
+})
+test('Toei revisions are separate from true arrival audits and keyed by stop sequence', () => {
+  const t = {
+    id: 'T·X',
+    number: 4,
+    day: 'D',
+    calls: [
+      ['JT429', 90, 100, 1],
+      ['JT402', 210, 220, 2],
+      ['JT429', 340, 345, 3],
+    ],
+  }
+  const audit = { at: 0, history: [], bias: {}, pending: {} }
+  const row = {
+    seq: 1,
+    at: 100,
+    stopped: true,
+    times: [
+      [1, 90, 100, 30, false],
+      [2, 210, 220, 60, true],
+      [3, 340, 345, 60, false],
+    ],
+  }
+  const snap = { at: 100, trips: { 'D/T·X': row } }
+  const trip = updateTrip(t, snap, 0, audit, core)
+  assert.deepEqual(
+    trip.calls.map((c) => c[3]),
+    [1, 3],
+  )
+  scoreToei(audit, [trip], snap, 0, core, 100)
+  assert.equal(reportToei(audit).pending, 1)
+  Object.assign(row, { seq: 3, at: 363 })
+  row.times[2] = [3, 362, 370, 30, false]
+  snap.at = 365
+  scoreToei(audit, [trip], snap, 0, core, 365)
+  scoreToei(audit, [trip], snap, 0, core, 366)
+  assert.equal(reportToei(audit).n, 1)
+  assert.equal(reportToei(audit).mae, 22)
+  row.cancelled = true
+  assert.equal(updateTrip(t, snap, 0, audit, core), null)
+})

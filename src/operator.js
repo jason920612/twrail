@@ -1,4 +1,4 @@
-import { isJapan } from './japan.js'
+import { inRegion } from './japan.js'
 
 // Demand is synthetic. Both companies draw from the same directed track
 // queues. No passenger or financial state leaves the sandbox.
@@ -21,7 +21,7 @@ export function market(w) {
   })
 }
 export const account = (w, t) => (t.operator === 'AI' ? market(w).company : w)
-const local = (w, id) => id.startsWith('X') || isJapan(id) === w.jp
+const local = (w, id) => inRegion(id, w.jp, w.tokyo)
 function corridors(w) {
   return Object.entries(w.net.lines).filter(([, ids]) => ids.length >= 2 && ids.every((s) => local(w, s)))
 }

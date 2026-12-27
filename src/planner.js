@@ -14,7 +14,12 @@ export function interchanges(net) {
   }
   return groups
 }
+function tokyoFare(route, a, b) {
+  const zone = (s) => (s.startsWith('JT6') ? '600' : s.slice(2))
+  return route.toeiFares?.[zone(a) + '-' + zone(b)]
+}
 function priceFor(t, a, b, route, km) {
+  if (t.toei) return tokyoFare(route, a, b)
   if (t.hsr) return standardFare(route.fares, a, b)
 
   if (t.metro) return Math.min(65, Math.max(20, Math.ceil(km / 3) * 5 + 10))
@@ -46,16 +51,27 @@ export function plans(trains, from, to, now, route, core, walk = 300) {
         distances.set(t, km)
       }
       for (const [index, [s, arr, dep]] of t.calls.entries()) {
-        if (boards.length) {
+        if (boards.length && (!t.toei || t.calls[index][5] !== 1)) {
           let best
           for (const board of boards) {
             const { origin, start, prev, walkFrom } = board
             if (arr <= start || prev.legs.some((l) => l.origin === s || l.s === s)) continue
-            const fare = priceFor(t, origin, s, route, km[index] - board.km)
+            const prior = prev.legs.at(-1)
+            const subway = t.toei && t.number <= 4
+            const startZone = subway && prior?.subway ? prior.startZone : origin
+            const totalFare = subway ? tokyoFare(route, startZone, s) : null
+            const fare =
+              totalFare != null
+                ? totalFare - (prior?.subway ? prior.totalFare || 0 : 0)
+                : priceFor(t, origin, s, route, km[index] - board.km)
             const price = prev.price + (fare || 0)
             if (best && best.price <= price) continue
             const leg = {
               id: t.id,
+              line: t.line,
+              boardingSequence: board.sequence,
+              arrivalSequence: t.toei ? t.calls[index][3] : undefined,
+              via: t.calls.slice(board.index, index + 1).map((c) => c[0]),
               kind: t.kind,
               origin,
               walkFrom,
@@ -63,6 +79,9 @@ export function plans(trains, from, to, now, route, core, walk = 300) {
               start,
               arr,
               fare,
+              subway,
+              startZone,
+              totalFare,
               chance: round
                 ? core.transfer(Math.min(86400, Math.floor(start - prev.arrival)), walk, 180)
                 : 100,
@@ -78,7 +97,7 @@ export function plans(trains, from, to, now, route, core, walk = 300) {
             } else retain(next, s, best)
           }
         }
-        if (destinations.has(s)) continue
+        if (destinations.has(s) || (t.toei && t.calls[index][4] === 1)) continue
         const sources = [s, ...(route.transfers?.get(s) || [])]
         for (const source of sources) {
           const time = round || source !== s ? walk : 0
@@ -86,6 +105,8 @@ export function plans(trains, from, to, now, route, core, walk = 300) {
             if (dep < prev.arrival + time || prev.legs.some((l) => l.id === t.id)) continue
             boards.push({
               km: km[index],
+              index,
+              sequence: t.toei ? t.calls[index][3] : undefined,
               origin: s,
               start: dep,
               prev,

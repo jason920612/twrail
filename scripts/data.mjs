@@ -1,3 +1,4 @@
+import { refreshToei, tokyoData } from './toei.mjs'
 import { study, distinctUpdates } from '../src/minute-study.js'
 import { normalizeHSR } from '../src/hsr.js'
 import {
@@ -408,6 +409,10 @@ function pastMetro(day, when) {
   return []
 }
 export function setup(server) {
+  refreshToei(rail, route)
+  const tokyoTimer = setInterval(() => refreshToei(rail, route), 31000)
+  tokyoTimer.unref()
+  server.httpServer?.once('close', () => clearInterval(tokyoTimer))
   refreshMetro()
   const metroTimer = setInterval(refreshMetro, 31000)
   metroTimer.unref()
@@ -498,6 +503,8 @@ export function setup(server) {
     const when = Number(params.get('at')) || Date.now()
     try {
       if (Math.abs(when - Date.now()) > 365 * 86400000) throw Error('日期超出範圍')
+      if (params.get('region') === 'tokyo')
+        return res.end(JSON.stringify(await tokyoData(when, rail, params.get('live') === '0')))
       const day = date(when, h)
       let snap
       if (when < Date.now() - 90000) {

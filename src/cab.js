@@ -1,3 +1,4 @@
+import { maxSpeed } from './toei.js'
 import { speedLimit } from './sandbox.js'
 const el = (id) => document.getElementById(id)
 const set = (id, value) => {
@@ -50,7 +51,15 @@ export function cockpit(mode, w, v, core, net) {
     }
    </div>`
   }
-  const max = c ? (c.curve || speedLimit(w, v.t, c)) * 0.36 : v.t.hsr ? 300 : v.t.metro ? 80 : 150
+  const max = c
+    ? (c.curve || speedLimit(w, v.t, c)) * 0.36
+    : v.t.toei
+      ? Math.round(maxSpeed(v.t) * 0.36)
+      : v.t.hsr
+        ? 300
+        : v.t.metro
+          ? 80
+          : 150
   const left = Math.max(0, v.path.len - v.d)
   const speed = Math.min(1400, Math.round(v.speed * 10))
   const brake = core.braking(speed, 10)

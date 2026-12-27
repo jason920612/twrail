@@ -204,3 +204,12 @@ intent Frequency<i64>(occupancy:0..100, loss:0..1) -> 180..1200 {
 fn frequency implements Frequency {
     return [occupancy,loss] = 900-occupancy*7+loss*300;
 }
+// Minimum running time for the symmetric 15% acceleration profile.
+// 'maximum' is a simulated speed cap in tenths of metres per second.
+intent RunFloor<i64>(metres:1..100000, maximum:1..1400) -> 0..2000000 {
+    uses [];
+    ensures result == ((metres*200+maximum*17-1)/(maximum*17));
+}
+fn runFloor implements RunFloor {
+    return [metres,maximum] = (metres*200+maximum*17-1)/(maximum*17);
+}

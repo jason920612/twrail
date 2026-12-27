@@ -1,7 +1,7 @@
 {
   "name": "twrail",
   "version": "1.0.0",
-  "description": "Taiwan and Kansai train radar, route planner and simulation sandbox powered by Codelang",
+  "description": "Taiwan, Kansai and Tokyo train radar, route planner and simulation sandbox powered by Codelang",
   "scripts": {
     "test": "node --test",
     "dev": "vite --host 127.0.0.1",
@@ -24,6 +24,9 @@
   },
   "homepage": "https://github.com/jason920612/twrail#readme",
   "dependencies": {
+    "csv-parse": "^7.0.3",
+    "fflate": "^0.8.4",
+    "gtfs-realtime-bindings": "^2.2.0",
     "lucide": "^1.96.0",
     "maplibre-gl": "^5.24.2",
     "three": "^0.180.0"
