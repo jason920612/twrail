@@ -48,17 +48,18 @@ npm start
 - [台鐵 ODS 每日班表](https://ods.railway.gov.tw/tra-ods-web/ods/download/dataResource/railway_schedule/JSON/list)、[站點](https://ods.railway.gov.tw/tra-ods-web/ods/download/dataResource/0518b833e8964d53bfea3f7691aea0ee) 和 [TDX 列車動態](https://data.gov.tw/dataset/161161)。收入台鐵主要幹線及部分支線。公開班表每日快取，TDX 用於校正延誤。其他城市軌道仍未完整涵蓋。
 - 台灣高鐵全線 12 站。使用 [TDX 高鐵每日班表](https://tdx.transportdata.tw/api-service/swagger/basic/268fc230-2e04-471b-a728-a726167c1cfc) 和 [高鐵標準車廂全票票價表](https://www.thsrc.com.tw/ArticleContent/743c51ac-124d-4b1a-a57b-1fd820848032)。快取以台灣日期為準，當日缺班表時最多自動請求一次，共用每日 48 次的預算。台鐵校正優先，快取前或無金鑰時可見高鐵路網，但沒有當日高鐵列車。高鐵位置依表定時間估算，不含臨時異動。票價為重建路網時讀取的標準對號座全票，混合路徑其他段仍屬試算。
 - [台北捷運進站回報](https://data.taipei/dataset/detail?id=6556e1e8-c908-42d5-b984-b3f7337b139b)及[出入口座標](https://data.taipei/dataset/detail?id=cfa4778c-62c1-497b-b704-756231de348b)，來源為台北捷運公司、台北市資料大平臺，依政府資料開放授權條款第 1 版使用。包含文湖、淡水信義、松山新店、中和新蘆及板南線。每 31 秒取一次進站資料，不消耗 TDX 額度。北捷暫編車次使用目的地及相鄰站序推估。台北車站、南港、松山、板橋與萬華附近可步行銜接台鐵。
-- [JR 西日本列車走行位置](https://www.train-guide.westjr.co.jp/) 涵蓋 JR 京都線、大阪環狀線、嵯峨野線、奈良線京都至木津段。每 61 秒更新。資料可用性取決於營運方，未取得日本全國時刻表。區間中點、後續停靠、車種、編組與車站中心可能存在誤差。跨線重複車次會合併。此示範不附第三方即時資料，重新部署或再利用前請確認來源條款。
-- 路網以 [OpenFreeMap](https://openfreemap.org/) 的 OpenStreetMap 鐵路向量資料與站點近似連接。路網資料 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)，依 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) 提供。缺少連線時用直線補足。不能據此判定實際股道、列車編組、號誌或月台。3D 使用程序化車廂、建築及簡化鐵道，含長鼻高鐵、城際、區間、捷運及 JR 編組，不含實車精密模型或真實駕駛室。
+- [JR 西日本列車走行位置](https://www.train-guide.westjr.co.jp/) 涵蓋京都、神戶與山陽、北陸與琵琶湖、寶塚、大阪環狀、奈良、湖西、東西、學研都市、大和路、夢咲及嵯峨野共 12 條走廊的部分區間，共 228 站。每 61 秒分批讀取，獨立保留各來源更新時間。跨線同車次取最新位置，依方向、目的地和交會站推演後續路徑。首次區間回報由中點起算，連續回報同一區間時沿用推估進入時間。到達路網邊界後停止延伸。尚無日本全國時刻表，快速列車可能通過模型列出的站，模擬結果不保證可搭乘。公開倉庫不含即時列車回報，使用及再利用請先確認[來源條款](https://www.train-guide.westjr.co.jp/terms.html)。
+- 日本路網由[國土交通省「国土数値情報（鉄道データ）」2025 年版](https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2025.html)加工製作。將車站線段中心與站間軌道連接，共站合併為一個轉乘節點，未區分實際月台或上下行股道。手柄山平和公園站依 [OpenStreetMap 位置](https://mapcarta.com/ja/W1488882217)投影至既有山陽線。
+- 台灣路網以 [OpenFreeMap](https://openfreemap.org/) 的 OpenStreetMap 鐵路向量資料與站點近似連接。路網資料 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)，依 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) 提供。缺少連線時用直線補足。不能據此判定實際股道、列車編組、號誌或月台。3D 使用程序化車廂、建築及簡化鐵道，含長鼻高鐵、城際、區間、捷運及 JR 編組，不含實車精密模型或真實駕駛室。
 - 沙盒採秒級簡化物理、區間占用、月台預約及乘客群組需求估計。調度優先分數與 AI 公司定時發車用於情境比較，未作正式聯鎖或營運最佳化驗證。
 
 ## 開發與重建
 
 已包含 public/rail.wasm 和 public/network.json。使用 npm test 驗證核心模型、校正條件、路徑與沙盒隔離。使用 npm run build 產生前端封裝，npm run preview 可啟動帶有本機資料服務的預覽。
 
-修改 core/rail.cl 後，以 CLC 指向支援 emit-module 的 Codelang clc 可執行檔，以 CLANG 指向包含 wasm-ld 的 LLVM clang。執行 npm run core，先由 Codelang 嚴格驗證，將每個入口輸出成 C 模組，再由 Clang 編譯到 wasm32。建置用的暫存檔均在 local/。開發使用 Codelang 儲存庫版本 c6072806b5e7b91a1ec4940c1c6c6106f968e7f5。執行 npm run network 可以重建站間路徑，需要網路連線。
+修改 core/rail.cl 後，以 CLC 指向支援 emit-module 的 Codelang clc 可執行檔，以 CLANG 指向包含 wasm-ld 的 LLVM clang。執行 npm run core，先由 Codelang 嚴格驗證，將每個入口輸出成 C 模組，再由 Clang 編譯到 wasm32。建置用的暫存檔均在 local/。開發使用 Codelang 儲存庫版本 c6072806b5e7b91a1ec4940c1c6c6106f968e7f5。執行 npm run network 可以重建站間路徑，需要網路連線與 tar 指令。
 
-資料註記：吉富站概略座標參照 [日本の駅DB](https://www.st-station-japan.com/station/005719/)。顯示站點校正至鄰近鐵軌頂點。列車接近相鄰站時，依相同區間的前車估算額外等待，已有直接回報的車次優先。JR 各路線依行駛方向及車種統計下一個回報站，至少三次觀測後顯示歷史比例。稀疏回報可能跳過中間停站。
+列車接近相鄰站時，依相同區間的前車估算額外等待，已有直接回報的車次優先。JR 各路線依行駛方向及車種統計下一個回報站，至少三次觀測後顯示歷史比例。稀疏回報可能跳過中間停站。
 
 ### 駕駛室與車窗
 

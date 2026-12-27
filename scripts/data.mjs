@@ -13,7 +13,7 @@ import {
 import { blankMetro, ingestMetro, metroTrips, metroStats } from '../src/metro.js'
 import { newAudit, lockPredictions, evaluate, summary } from '../src/precision.js'
 import { buildTrips, geometry } from '../src/engine.js'
-import { jpId, corridors } from '../src/japan.js'
+import { jpId, corridors, combineReports } from '../src/japan.js'
 import { assess, record, predicted, allowed } from '../src/risk.js'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -187,44 +187,51 @@ async function requestTDX(day) {
   }
 }
 async function japan() {
-  const all = await Promise.allSettled(
-    Object.entries(corridors).map(async ([key, line]) => {
-      const { update, trains } = await (
-        await get('https://www.train-guide.westjr.co.jp/api/v3/' + key + '.json')
-      ).json()
-      if (Math.abs(Date.now() - Date.parse(update)) > 300000) throw Error('資料過期')
-      const ids = network.lines[line]
-      return {
-        at: Date.parse(update),
-        rows: trains
-          .map((t) => {
-            const [a, b] = t.pos.split('_').map(jpId)
-            return {
-              id: t.no,
-              line,
-              station: b === '####' ? a : null,
-              a,
-              b,
-              dir: t.direction ? 1 : -1,
-              kind: t.displayType.includes('快速')
-                ? '快速'
-                : t.displayType.includes('特急')
-                  ? '特急'
-                  : '普通',
-              delay: t.delayMinutes,
-              cars: t.numberOfCars,
-              dest: t.dest?.text || t.dest,
-            }
-          })
-          .filter((t) => ids.includes(t.a) && (t.station || ids.includes(t.b))),
-      }
-    }),
-  )
+  const entries = Object.entries(corridors)
+  const all = []
+  for (let i = 0; i < entries.length; i += 3) {
+    all.push(
+      ...(await Promise.allSettled(
+        entries.slice(i, i + 3).map(async ([key, line]) => {
+          const { update, trains } = await (
+            await get('https://www.train-guide.westjr.co.jp/api/v3/' + key + '.json')
+          ).json()
+          if (!Number.isFinite(Date.parse(update)) || Math.abs(Date.now() - Date.parse(update)) > 300000)
+            throw Error('資料過期')
+          const ids = network.lines[line]
+          return {
+            at: Date.parse(update),
+            line,
+            rows: trains
+              .map((t) => {
+                const [a, b] = t.pos.split('_').map(jpId)
+                return {
+                  id: t.no,
+                  line,
+                  station: b === '####' ? a : null,
+                  a,
+                  b,
+                  dir: t.direction ? 1 : -1,
+                  kind: /快速|大快|区快/.test(t.displayType)
+                    ? '快速'
+                    : t.displayType.includes('特急')
+                      ? '特急'
+                      : '普通',
+                  delay: t.delayMinutes,
+                  cars: t.numberOfCars,
+                  dest: typeof t.dest === 'string' ? t.dest : t.dest?.text,
+                  destLine: t.dest?.line,
+                }
+              })
+              .filter((t) => ids.includes(t.a) && (t.station || ids.includes(t.b))),
+          }
+        }),
+      )),
+    )
+  }
   const valid = all.filter((x) => x.status === 'fulfilled').map((x) => x.value)
   if (!valid.length) throw Error('JR 資料暫時無法讀取')
-  const rows = new Map()
-  for (const t of valid.flatMap((v) => v.rows)) if (!rows.has(t.id)) rows.set(t.id, t)
-  return { at: Math.max(...valid.map((v) => v.at)), rows: [...rows.values()] }
+  return combineReports(valid, latest.jp)
 }
 const latest = { tw: read('local/tdx-cache.json', null) },
   busy = {}

@@ -371,3 +371,63 @@ test('a lower mean cannot promote worsening 15-second misses, and growth saturat
   assert.equal(growingDelay(t, state, 1, core), 540)
   assert.equal(growingDelay(t, state, 2, core), 780)
 })
+import { corridors, japanPath, combineReports, isJapan } from './japan.js'
+import { buildTrips } from './engine.js'
+
+test('Japanese corridors follow connected tracks and through trains take the indicated branch', () => {
+  const seen = new Set()
+  for (const line of Object.values(corridors)) {
+    const ids = net.lines[line]
+    for (const [i, s] of ids.entries()) {
+      seen.add(s)
+      assert.ok(isJapan(s))
+      if (!i) continue
+      const p = route(ids[i - 1], s)
+      assert.equal(p.sections.length, 1)
+      assert.ok(p.len > 200 && p.len < 15000)
+    }
+  }
+  assert.ok(seen.size >= 228)
+  assert.equal(isJapan('0910'), false)
+  const through = (line, a, dir, dest, destLine) =>
+    japanPath({ line: corridors[line], a, station: a, dir, dest, destLine }, net).path
+  const himeji = through('hokurikubiwako', 'J0382', 1, '姫路', 'hokuriku')
+  assert.ok(['0402', '0416', '0430', '0452'].every((s) => himeji.includes(s)))
+  assert.equal(himeji.at(-1), '0452')
+  const east = through('kobesanyo', '0430', -1, '松井山手', 'tozai')
+  assert.ok(east.includes('J1503') && !east.includes('0416'))
+  assert.equal(east.at(-1), 'J1315')
+  const lake = through('kyoto', '0416', -1, '近江舞子', 'kosei')
+  assert.equal(lake.at(-1), 'J0611')
+  assert.ok(!lake.includes('0400'))
+  const branch = through('kyoto', '0408', 1, '新三田', 'takarazuka')
+  assert.equal(branch.at(-1), 'J1613')
+  const nara = through('nara', '0402', 1, '奈良')
+  assert.deepEqual(nara.slice(-3), ['0228', 'J3022', 'J3020'])
+  const ring = through('yamatoji', 'J3020', -1, '大阪', 'hokuriku')
+  assert.equal(ring.at(-1), '0416')
+  assert.ok(!ring.includes('J3002'))
+  assert.equal(through('osakaloop', '0416', 1, '桜島', 'yumesaki').at(-1), 'J2553')
+})
+test('JR overlap takes newest observation, preserves section motion and stops at the terminal', () => {
+  const at = Date.parse('2026-12-27T10:00:00+09:00')
+  const t = { id: 'A', kind: '普通', line: corridors.kyoto, a: '0415', b: '0416', dir: 1, dest: '大阪' }
+  const feed = (at, t) => ({ at, rows: [t], line: t.line })
+  const snap = combineReports([
+    feed(at, t),
+    feed(at - 20000, { ...t, line: corridors.kobesanyo, station: '0415' }),
+  ])
+  assert.equal(snap.rows.length, 1)
+  assert.equal(snap.rows[0].station, undefined)
+  const later = combineReports([feed(at + 30000, t)], snap)
+  const trip = (snap) => buildTrips({ snap, model: fresh() }, true, net, route, core)[0]
+  const a = trip(snap),
+    b = trip(later)
+  assert.deepEqual(
+    b.calls.map((c) => c[0]),
+    ['0415', '0416'],
+  )
+  assert.equal(a.calls[1][1], b.calls[1][1])
+  const itinerary = plans([a], '0415', '0416', a.calls[0][1], route, core)
+  assert.equal(itinerary[0].legs.length, 1)
+})

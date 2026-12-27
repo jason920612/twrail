@@ -1,3 +1,4 @@
+import { japanPath } from './japan.js'
 import { interchanges } from './planner.js'
 export { plans } from './planner.js'
 import { profiles, inferCalls } from './quantized.js'
@@ -127,13 +128,11 @@ function rawTrips(data, jp, net, route, core) {
     })
     return propagate(service, data.trains, core, data.calibrated ? localTime(data.calibrated, false) : 0)
   }
-  const now = localTime(data.snap?.at || Date.now(), true)
-  return rows.map((t) => {
-    const line = net.lines[t.line || 'JR 京都線']
-    let order = t.dir === 1 ? line : line.slice().reverse()
-    if (line[0] === line.at(-1)) order = order.slice(0, -1).concat(order)
-    const start = t.station || (order[order.indexOf(t.a) + 1] === t.b ? t.a : t.b),
-      idx = order.indexOf(start)
+  return rows.flatMap((t) => {
+    const itinerary = japanPath(t, net)
+    if (!itinerary) return []
+    const { path, start, previous } = itinerary
+    const now = localTime(t.at || data.snap?.at || Date.now(), true)
     const duration = (a, b) => {
       const section = data.model.sections[t.kind + ':' + a + '-' + b]
       return core.forecast(
@@ -143,13 +142,18 @@ function rawTrips(data, jp, net, route, core) {
         0,
       )
     }
-    let clock = now - (t.station ? 15 : duration(start, order[idx + 1]) / 2 + 30)
-    const calls = order.slice(idx, idx + line.length).map((s, i, list) => {
+    const runtime = t.station ? 0 : duration(start, path[1])
+    const elapsed =
+      t.entered == null
+        ? runtime / 2
+        : Math.max(0, (t.at - t.entered) / 1000) + (t.initial ? runtime / 2 : 0)
+    let clock = now - (t.station ? 15 : Math.min(runtime * 0.95, elapsed) + 30)
+    const calls = path.map((s, i, list) => {
       if (i) clock += duration(list[i - 1], s) + 30
       return [s, Math.round(clock), Math.round(clock) + 30]
     })
-    if (calls.length === 1) calls.unshift([order[idx - 1], clock - 125, clock - 120])
-    const prediction = predictNext(data.model, t, start, order.slice(idx + 1, idx + 6))
+    if (calls.length === 1) calls.unshift([previous, clock - 125, clock - 120])
+    const prediction = predictNext(data.model, t, start, path.slice(1, 6))
     return { ...t, cars: t.cars || 8, calls, observed: t.station, prediction }
   })
 }

@@ -1,71 +1,149 @@
 export const corridors = {
+  kobesanyo: 'JR 神戶線・山陽線',
+  hokurikubiwako: '北陸線・琵琶湖線',
+  takarazuka: 'JR 寶塚線',
   kyoto: 'JR 京都線',
   osakaloop: '大阪環狀線',
   nara: '奈良線 · 京都至木津',
+  kosei: '湖西線',
+  tozai: 'JR 東西線',
+  gakkentoshi: '學研都市線',
+  yamatoji: '大和路線',
+  yumesaki: 'JR 夢咲線',
   sagano: '嵯峨野線',
 }
-export const jpId = (s) => (s === '0227' ? '0402' : s.startsWith('25') ? 'J' + s : s)
+export const jpId = (s) =>
+  s === '3023' ? '0228' : s === '0227' ? '0402' : /^(25|16|03|05|06|0919|13|15|30)/.test(s) ? 'J' + s : s
 export const isJapan = (s) => s.startsWith('J') || /^0[24]/.test(s)
-// Approximate station centres, following the ordering of the JR West line guides.
-export const centers = {
-  osakaloop: [
-    [135.4959, 34.7025],
-    [135.4865, 34.6971],
-    [135.4751, 34.6891],
-    [135.4663, 34.6825],
-    [135.4626, 34.6693],
-    [135.4791, 34.6655],
-    [135.486, 34.6588],
-    [135.4921, 34.6541],
-    [135.5005, 34.6501],
-    [135.5139, 34.6472],
-    [135.5238, 34.6479],
-    [135.5284, 34.6581],
-    [135.5313, 34.6652],
-    [135.5327, 34.6737],
-    [135.5342, 34.6817],
-    [135.5344, 34.6885],
-    [135.5341, 34.696],
-    [135.5207, 34.7049],
-    [135.5126, 34.7048],
-  ],
-  nara: [
-    [135.7588, 34.9856],
-    [135.77, 34.9813],
-    [135.7708, 34.9668],
-    [135.7751, 34.9484],
-    [135.7768, 34.9337],
-    [135.7975, 34.9324],
-    [135.7999, 34.9251],
-    [135.8033, 34.9141],
-    [135.8009, 34.8905],
-    [135.7852, 34.8899],
-    [135.7809, 34.8743],
-    [135.7801, 34.8563],
-    [135.7893, 34.8427],
-    [135.8034, 34.8282],
-    [135.8065, 34.815],
-    [135.8076, 34.8001],
-    [135.8143, 34.7743],
-    [135.8203, 34.7521],
-    [135.8248, 34.7356],
-  ],
-  sagano: [
-    [135.7588, 34.9856],
-    [135.7428, 34.9899],
-    [135.7425, 34.9951],
-    [135.7416, 35.0109],
-    [135.7304, 35.0188],
-    [135.7173, 35.0186],
-    [135.7003, 35.0172],
-    [135.681, 35.0188],
-    [135.6405, 35.023],
-    [135.6023, 35.01],
-    [135.5824, 35.0167],
-    [135.5554, 35.032],
-    [135.5487, 35.0481],
-    [135.5316, 35.068],
-    [135.49855, 35.09206],
-    [135.4834, 35.102],
-  ],
+
+// Merge overlapping source windows only when they describe the same train.
+// A new snapshot of a different line must not refresh stale section evidence.
+export function combineReports(feeds, previous) {
+  const rows = new Map(),
+    old = new Map(previous?.rows?.map((t) => [t.id, t]))
+  for (const { at, rows: list } of feeds)
+    for (const t of list) {
+      const prior = rows.get(t.id)
+      if (prior && (prior.at > at || (prior.at === at && (!t.station || prior.station)))) continue
+      rows.set(t.id, { ...t, at })
+    }
+  for (const t of rows.values()) {
+    const before = old.get(t.id)
+    if (!before || t.station || before.dir !== t.dir) continue
+    const last = before.at ?? previous.at
+    if (last > t.at || t.at - last > 150000) continue
+    if (!before.station && before.a === t.a && before.b === t.b) {
+      t.entered = before.entered ?? last
+      t.initial = before.initial ?? true
+    } else if (before.station === t.a || before.station === t.b) {
+      t.entered = Math.round((last + t.at) / 2)
+      t.initial = false
+    }
+  }
+  return {
+    at: Math.max(...feeds.map((f) => f.at)),
+    rows: [...rows.values()],
+    feeds: feeds.map((f) => f.line),
+  }
+}
+export function japanPath(t, net) {
+  const { lines, stops } = net
+  const line = t.line || corridors.kyoto
+  let order = lines[line]
+  if (!order) return
+  const loop = order[0] === order.at(-1)
+  const dest = String(t.dest || '')
+    .normalize('NFKC')
+    .replace('忍ケ丘', '忍ヶ丘')
+  const by = (k) => lines[corridors[k]]
+  const on = (prefix) => [t.a, t.b].some((s) => s?.startsWith(prefix))
+  const trunk = ['kyoto', 'kobesanyo', 'hokurikubiwako', 'takarazuka', 'tozai', 'gakkentoshi', 'kosei'].map(
+    (k) => corridors[k],
+  )
+  if (trunk.includes(line) && trunk.every((k) => lines[k])) {
+    const lake = on('J06') || on('J0919') || (t.dir < 0 && t.destLine === 'kosei')
+    const east = lake ? by('kosei') : by('hokurikubiwako')
+    const center = lines[corridors.kyoto]
+    const kobe = lines[corridors.kobesanyo],
+      taka = lines[corridors.takarazuka]
+    const onBranch = t.a?.startsWith('J16') || t.b?.startsWith('J16')
+    const branch =
+      onBranch ||
+      (t.dir === 1 &&
+        (t.destLine === 'takarazuka' ||
+          taka.slice(4).some((s) => stops[s].name === dest) ||
+          dest === '篠山口'))
+    const west = branch ? taka : kobe
+    const viaTozai =
+      on('J13') ||
+      on('J15') ||
+      line === corridors.gakkentoshi ||
+      (line === corridors.tozai && t.dir > 0) ||
+      (t.dir < 0 && t.destLine === 'tozai')
+    const combined = viaTozai
+      ? [
+          ...by('gakkentoshi').slice(0, -1),
+          ...by('tozai').slice(0, -1),
+          ...west.slice(west.indexOf('0419')),
+        ]
+      : [...east.slice(0, east.indexOf(center[0])), ...center.slice(0, center.indexOf(west[0])), ...west]
+    if (combined.includes(t.a) && (t.station || combined.includes(t.b))) order = combined
+  }
+  if (line === corridors.nara && by('yamatoji')) order = order.concat(['J3022', 'J3020'])
+  if (t.dir !== 1) order = order.slice().reverse()
+  if (loop) order = order.slice(0, -1).concat(order)
+  const i = order.indexOf(t.a),
+    j = order.indexOf(t.b)
+  const idx = t.station
+    ? order.indexOf(t.station)
+    : order[i + 1] === t.b
+      ? i
+      : order[j + 1] === t.a
+        ? j
+        : -1
+  if (idx < 0) return
+  const start = order[idx]
+  let path = order.slice(idx, loop ? idx + lines[line].length : undefined)
+  // For loop through-services the train leaves before completing a lap.
+  const extend = (junction, tail) => {
+    const i = path.indexOf(junction, t.station ? 0 : 1)
+    if (i >= 0) path = path.slice(0, i + 1).concat(tail)
+  }
+  if (loop && t.destLine === 'yumesaki' && by('yumesaki')) extend('J2503', by('yumesaki').slice(1))
+  if (loop && t.destLine === 'yamatoji' && by('yamatoji')) {
+    const route = by('yamatoji')
+    const j = route.indexOf('J2510')
+    if (dest === 'JR難波') extend('J2510', route.slice(0, j).reverse())
+    else extend('J2510', route.slice(j + 1))
+  }
+  if (
+    line === corridors.yamatoji &&
+    t.dir < 0 &&
+    (t.destLine === 'osakaloop' || dest === '大阪') &&
+    by('osakaloop')
+  ) {
+    const ring = by('osakaloop').slice().reverse()
+    const at = ring.indexOf('J2508')
+    const tail = ring.slice(at + 1).concat(ring.slice(1, ring.indexOf('J2510') + 1))
+    extend('J2508', tail)
+  }
+  if (line === corridors.yamatoji && t.destLine === 'nara' && by('nara'))
+    extend('0228', by('nara').slice(0, -1).reverse())
+  if (line === corridors.yumesaki && t.dir < 0 && t.destLine === 'osakaloop' && by('osakaloop')) {
+    const ring = by('osakaloop').slice().reverse()
+    extend('J2503', ring.slice(ring.indexOf('J2503') + 1).concat(ring.slice(1, ring.indexOf('J2503'))))
+  }
+  let end = path.findIndex((s, n) => (!loop || n > 0) && stops[s].name === dest)
+  // Keep through services inside the part of their route we actually cover.
+  if (end < 0) {
+    const exits = {
+      kansaiairport: loop || line === corridors.yamatoji ? 'J2510' : '0416',
+      kinokuni: loop ? 'J2510' : '0416',
+    }
+    const boundary =
+      exits[t.destLine] || { 敦賀: 'J0510', 播州赤穂: '0456', 鳥取: '0458', 智頭: '0458' }[dest]
+    if (boundary) end = path.indexOf(boundary)
+  }
+  if (end >= 0 && (end > 0 || t.station)) path = path.slice(0, end + 1)
+  return { path, start, previous: order[idx - 1] || order[idx + 1] }
 }

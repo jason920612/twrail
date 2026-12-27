@@ -1,6 +1,6 @@
 import { hsrStations, hsrLine } from '../src/hsr.js'
 import { metroNetwork } from './metro-network.mjs'
-import { jpId, centers, corridors } from '../src/japan.js'
+import { japanNetwork } from './japan-network.mjs'
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
 import { VectorTile } from '@mapbox/vector-tile'
 import Pbf from 'pbf'
@@ -13,33 +13,6 @@ const stations = await (
 const tw = stations
   .filter((s) => !['1001', '1998', '5998', '5999'].includes(s.stationCode))
   .map((s) => [s.stationCode, s.name, ...s.gps.split(/ +/).reverse().map(Number)])
-const jp = (
-  await (await fetch('https://www.train-guide.westjr.co.jp/api/v3/kyoto_st.json')).json()
-).stations.map(({ info }) => [
-  info.code,
-  info.name,
-  ...{
-    '0401': [135.8171, 34.9923],
-    '0402': [135.7588, 34.9856],
-    '0404': [135.7328, 34.981],
-    '0464': [135.71, 34.9647],
-    '0405': [135.709, 34.9547],
-    '0406': [135.7003, 34.9231],
-    '0407': [135.6798, 34.892],
-    '0461': [135.6634, 34.8811],
-    '0408': [135.617, 34.8517],
-    '0409': [135.5935, 34.837],
-    '0466': [135.576, 34.8279],
-    '0410': [135.5621, 34.815],
-    '0411': [135.5515, 34.7913],
-    '0412': [135.5417, 34.7768],
-    '0413': [135.5239, 34.763],
-    '0414': [135.504, 34.739],
-    '0415': [135.5001, 34.7335],
-    '0416': [135.4959, 34.7025],
-    '0417': [135.4696, 34.7126],
-  }[info.code],
-])
 const seq = (a, b) => tw.filter(([id]) => +id >= a && +id <= b).map((s) => s[0])
 const lines = {
   縱貫線北段: [...seq(900, 1190), ...seq(1210, 1250)],
@@ -58,21 +31,8 @@ const lines = {
   平溪線: seq(7330, 7336),
   深澳線: seq(7360, 7362),
   成追線: ['3350', '2260'],
-  'JR 京都線': jp.map((s) => s[0]),
 }
-for (const [key, coords] of Object.entries(centers)) {
-  const { stations } = await (
-    await fetch('https://www.train-guide.westjr.co.jp/api/v3/' + key + '_st.json')
-  ).json()
-  if (stations.length !== coords.length) throw Error('Station list changed: ' + key)
-  lines[corridors[key]] = stations.map(({ info }, i) => {
-    const code = jpId(info.code)
-    if (!jp.some((s) => s[0] === code)) jp.push([code, info.name, ...coords[i]])
-    return code
-  })
-  if (key === 'osakaloop') lines[corridors[key]].push('0416')
-}
-const stops = Object.fromEntries([...tw, ...jp].map(([id, name, ...p]) => [id, { name, p }]))
+const stops = Object.fromEntries(tw.map(([id, name, ...p]) => [id, { name, p }]))
 const dist = (a, b) => Math.hypot((a[0] - b[0]) * 100000, (a[1] - b[1]) * 111000)
 async function matchTracks(stops, lines, z, subway = false) {
   const tiles = new Set(),
@@ -245,6 +205,10 @@ for (const [code, name, x, y, tra] of hsrStations) {
 }
 lines['台灣高鐵'] = hsrLine
 const edges = await matchTracks(stops, lines, 11)
+const jp = await japanNetwork()
+Object.assign(edges, jp.edges)
+Object.assign(stops, jp.stops)
+Object.assign(lines, jp.lines)
 const metro = await metroNetwork()
 Object.assign(edges, await matchTracks(metro.stops, metro.lines, 14, true))
 Object.assign(stops, metro.stops)

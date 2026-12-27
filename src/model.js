@@ -1,6 +1,6 @@
 // Online per-section travel time estimator. Only consecutive observed station calls qualify.
-export function observe(model, rows, at, rail) {
-  for (const { id, station, kind, line, dir } of rows) {
+export function observe(model, rows, received, rail) {
+  for (const { id, station, kind, line, dir, at = received } of rows) {
     if (!station) continue
     const prev = model.last[id]
     if (prev && at <= prev.at) continue
@@ -34,7 +34,7 @@ export function observe(model, rows, at, rail) {
     m.n++
     model.samples++
   }
-  for (const [id, p] of Object.entries(model.last)) if (at - p.at > 1800000) delete model.last[id]
+  for (const [id, p] of Object.entries(model.last)) if (received - p.at > 1800000) delete model.last[id]
   return model
 }
 export const fresh = () => ({ last: {}, sections: {}, version: 1, mae: 0, tests: 0, samples: 0 })

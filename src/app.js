@@ -1,6 +1,6 @@
 import { useGrowth } from './quantized.js'
 import { cockpit, clearCab, setLever } from './cab.js'
-import { isJapan } from './japan.js'
+import { isJapan, corridors } from './japan.js'
 import './style.css'
 import {
   createElement,
@@ -458,10 +458,13 @@ function render() {
       metroCard() +
       card(
         '<h3>' +
-          (jp ? 'JR 西日本 · 關西四線' : '台灣鐵路 · 高鐵與北捷') +
+          (jp ? 'JR 西日本 · 關西 ' + Object.keys(corridors).length + ' 線' : '台灣鐵路 · 高鐵與北捷') +
           '</h3>' +
           group('班次資料', trips.length + ' 筆') +
           group('資料日期', esc(data.day)) +
+          (jp && data.snap?.feeds
+            ? group('回報路線', data.snap.feeds.length + ' / ' + Object.keys(corridors).length)
+            : '') +
           (!jp
             ? group('台灣高鐵', data.hsr?.length ? data.hsr.length + ' 班 · 班表推估' : esc(data.hsrStatus))
             : '') +
@@ -472,7 +475,7 @@ function render() {
                 (data.snap?.at ? new Date(data.snap.at).toLocaleTimeString() : '無歷史快照'),
             ),
           ) +
-          '<p>台鐵 ODS 每日班表 · TDX 即時動態<br>TDX 依風險自動校正<br>JR 西日本列車走行位置 · 每分鐘更新<br>地圖與路網 © OpenStreetMap 貢獻者</p>',
+          '<p>台鐵 ODS 每日班表 · TDX 即時動態<br>TDX 依風險自動校正<br>JR 西日本列車走行位置 · 每分鐘更新<br>日本路網加工自國土交通省「國土數值情報」鐵道資料 N02-25<br>地圖與路網 © OpenStreetMap 貢獻者</p>',
       ) +
       card(
         '<h3>位置精度</h3><p>列車沿近似軌跡推算。模型、股道與月台為示意。JR 區間內位置與延伸班次為模擬，不能作為搭乘依據。</p>',
@@ -485,10 +488,13 @@ function matches(v) {
   return (
     (!filter || t.kind === filter) &&
     (!line ||
-      (t.line ? t.line === line : net.lines[line]?.includes(v.a) || net.lines[line]?.includes(v.b))) &&
+      (t.line
+        ? t.line === line || (jp && net.lines[line]?.includes(v.a) && net.lines[line]?.includes(v.b))
+        : net.lines[line]?.includes(v.a) || net.lines[line]?.includes(v.b))) &&
     (!q ||
       t.id.toLowerCase().includes(q) ||
       t.kind.includes(q) ||
+      (jp && String(t.dest || '').includes(q)) ||
       t.calls.some(([s]) => net.stops[s].name.replaceAll('台', '臺').includes(q)))
   )
 }
@@ -607,6 +613,9 @@ function detail() {
     ' · ' +
     t.cars +
     ' 節示意編組' +
+    (jp && t.dest
+      ? '<br>' + esc(t.line) + ' · 往 ' + esc(t.dest) + ' · 模擬至 ' + name(t.calls.at(-1)[0])
+      : '') +
     (t.observed ? ' · 觀測 ' + name(t.observed) : '') +
     (!w && t.quantized
       ? '<br>分鐘回報 ' + t.quantized.n + ' 筆 · 最近延誤 ' + t.quantized.minute + ' 分'
