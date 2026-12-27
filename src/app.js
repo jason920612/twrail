@@ -1100,11 +1100,15 @@ function detail() {
         ' 筆'
       : '') +
     (!w && t.window?.applied
-      ? (t.window.clockStart ? '<br>位置切換時間校正 ' : '<br>站間校正 ') +
+      ? (t.window.directSamples
+          ? '<br>同路段中位數校正 '
+          : t.window.clockStart
+            ? '<br>位置切換時間校正 '
+            : '<br>站間校正 ') +
         (t.windowShift > 0 ? '+' : '') +
         t.windowShift +
-        ' 秒 · 同組 ' +
-        t.window.samples +
+        (t.window.directSamples ? ' 秒 · 同路段 ' : ' 秒 · 同組 ') +
+        (t.window.directSamples || t.window.samples) +
         ' 筆'
       : '') +
     (t.prediction
@@ -2363,6 +2367,7 @@ function jrCard() {
           group('加入狀態時間戳', metric(c.candidate)) +
           group('系統實際採用', metric(c.selected)) +
           group('採用結果 P95', c.selected.p95 + ' 秒') +
+          compareStation('改採同路段中位數 · 原預測 → 採用結果', c.direct) +
           (c.switched
             ? '<small>改採同路段加權 · ' +
               c.switched.n +

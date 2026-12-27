@@ -216,6 +216,7 @@ function rawTrips(data, jp, net, route, core) {
     const stationShift = applyStationSpan(t, calls, route, core)
     const w = t.window
     let windowShift = 0
+    let directShift = 0
     if (!t.station && w?.applied && w.from === start && w.to === path[1] && Number.isFinite(t.at)) {
       const midnight = t.at - ((t.at + 32400000) % 86400000)
       if (w.clockStart && w.clockStart === t.stateSince && w.clockStart <= t.at) {
@@ -226,6 +227,11 @@ function rawTrips(data, jp, net, route, core) {
       const metres = clamp(Math.ceil(route(start, path[1]).len), 1, 100000)
       const forecast = Math.round((w.expected - midnight) / 1000)
       const target = Math.max(forecast, Math.ceil(now) + 2, calls[0][2] + core.runFloor(metres, 360))
+      if (w.directSamples && Number.isFinite(w.previous))
+        directShift = Math.max(
+          0,
+          target - Math.max(Math.ceil(now) + 2, Math.round((w.previous - midnight) / 1000)),
+        )
       windowShift = target - calls[1][1]
       for (let i = 1; i < calls.length; i++) {
         calls[i][1] += windowShift
@@ -242,6 +248,7 @@ function rawTrips(data, jp, net, route, core) {
       observed: t.station,
       prediction,
       windowShift,
+      directShift,
       stationShift,
       motion: !express ? stationMotion(t, calls, route, core) : undefined,
       ...express,

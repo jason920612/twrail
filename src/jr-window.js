@@ -192,6 +192,7 @@ export function updateWindows(state, snap, trips, route, core, issued) {
           delta: (c.candidate - raw) / 1000,
           clockStart: c.start,
           samples: state.clock.families[c.family].n,
+          ...(c.direct === c.candidate ? { directSamples: c.samples, previous: c.weighted } : {}),
         }
       }
     }

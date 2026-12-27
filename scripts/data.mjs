@@ -305,8 +305,17 @@ async function update(region, decisionAt, risk) {
 const route = geometry(network)
 // Initialize only the training groups. Live forecasts and their evaluation
 // stay separate from historical experiments, including on version upgrades.
-if (jrWindows.seeded == null || !jrWindows.sections || !jrWindows.stations?.version) {
+if (
+  jrWindows.seeded == null ||
+  !jrWindows.sections ||
+  !jrWindows.stations?.version ||
+  !jrWindows.clock?.direct
+) {
   const archive = replayJR(network, route, rail, Date.now(), 2)
+  // Warm only the paired decision counters. Do not publish replayed
+  // outcomes as live scores or replace in-flight station forecasts.
+  const clock = (jrWindows.clock ??= { families: {}, segments: {} })
+  clock.direct ??= archive.clock?.direct ?? {}
   if (!jrWindows.stations?.version && archive.stations)
     jrWindows.stations = { ...archive.stations, history: [], pending: {} }
   if (jrWindows.seeded == null || !jrWindows.sections) {

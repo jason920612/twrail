@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { newWindows, updateWindows, windowStats } from './jr-window.js'
 import { buildTrips, geometry, localTime } from './engine.js'
 import { fresh } from './model.js'
+import { boardingDeadline } from './planner.js'
 import { corridors } from './japan.js'
 const core = new WebAssembly.Instance(new WebAssembly.Module(readFileSync('public/rail.wasm'))).exports
 const net = JSON.parse(readFileSync('public/network.json'))
@@ -35,6 +36,56 @@ function finish(state, row, more = {}) {
     at + 1000,
   )
 }
+test('JR section median respects physical floors, paired validation and the original boarding cutoff', () => {
+  assert.equal(core.sectionMedian(60, -120, -120, 20), 20)
+  assert.equal(core.sectionMedian(194, -60, -49, 1), 140)
+  const state = newWindows()
+  finish(state, begin(state))
+  const id = Object.keys(state.clock.segments)[0]
+  state.clock.segments[id] = [-70, -50, -60, -35]
+  const evidence = (n) => ({
+    n,
+    baseline: 20000 * n,
+    candidate: 0,
+    miss: n,
+    trialMiss: 0,
+    errors: Array.from({ length: n }, () => [20000, 0]),
+  })
+  state.clock.direct = { repeated: evidence(19) }
+  const held = begin(state, 1)
+  assert.equal(held.window.directSamples, undefined)
+  finish(state, held)
+  assert.equal(state.clock.direct.repeated.n, 20)
+  const good = structuredClone(state)
+  const row = begin(good, 2)
+  assert.equal(row.window.directSamples, 5)
+  const shown = buildTrips({ snap: { at: row.at, rows: [row] }, model: fresh() }, true, net, route, core)[0]
+  assert.equal(shown.calls[1][1], localTime(row.window.expected, true))
+  const saved = JSON.parse(JSON.stringify(good))
+  finish(saved, row)
+  assert.equal(windowStats(saved).clock.direct.n, 1)
+  const late = structuredClone(state)
+  late.clock.segments[id] = [66, 66, 66]
+  const delayed = begin(late, 2)
+  const t = buildTrips(
+    { snap: { at: delayed.at, rows: [delayed] }, model: fresh() },
+    true,
+    net,
+    route,
+    core,
+  )[0]
+  assert.equal(t.directShift, 20)
+  assert.equal(boardingDeadline(t, 1), t.calls[1][2] - 20)
+  for (const reset of [{ trialMiss: 21 }, { candidate: 500000 }]) {
+    const branch = structuredClone(state)
+    Object.assign(branch.clock.direct.repeated, reset)
+    assert.equal(begin(branch, 2).window.directSamples, undefined)
+  }
+  state.clock.direct.repeated = evidence(200)
+  finish(state, begin(state, 2))
+  assert.equal(state.clock.direct.repeated.n, 200)
+  assert.equal(state.clock.direct.repeated.baseline, 199 * 20000 + 100000)
+})
 test('JR state timing never scores a future, stale, cross-feed, missing or revised clock', () => {
   for (const changes of [
     { stateSince: start + 90001 },

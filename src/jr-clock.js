@@ -63,7 +63,8 @@ export function clockTrial(state, row, p, metres, core) {
   const base = Math.max(60, Math.round(metres / 20))
   const floor = core.runFloor(metres, 360)
   const pooled = median(g.errors)
-  const section = median(local)
+  const sorted = local.slice().sort((a, b) => a - b)
+  const section = sorted[sorted.length >> 1] ?? 0
   function predict(weight) {
     const bias = core.sectionShift(pooled, section, local.length * weight)
     return (
@@ -76,8 +77,24 @@ export function clockTrial(state, row, p, metres, core) {
   const focused = local.length ? predict(16) : original
   const pair = g.pair
   const useLocal = pair?.n >= 12 && pair.candidate < pair.baseline && pair.trialMiss <= pair.miss
-  const candidate = useLocal ? focused : original
-  const applied = candidate > p.issued && candidate !== p.expected
+  const weighted = useLocal ? focused : original
+  // Keep the old choice frozen alongside the section-only estimate.
+  // Sparse sections have a separate track record from repeated ones.
+  const bucket = local.length < 3 ? 'sparse' : 'repeated'
+  const evidence = clock.direct?.[bucket]
+  let direct
+  if (local.length) {
+    const duration = core.sectionMedian(base, sorted[(sorted.length - 1) >> 1], section, floor)
+    const target = Math.max(Math.ceil(p.issued / 1000) + 2, Math.round(start / 1000) + duration) * 1000
+    if (Math.abs(target - weighted) <= 120000 && target !== weighted) direct = target
+  }
+  const useDirect =
+    direct != null &&
+    evidence?.n >= 20 &&
+    evidence.candidate < evidence.baseline &&
+    evidence.trialMiss <= evidence.miss
+  const candidate = useDirect ? direct : weighted
+  const applied = candidate > p.issued && (useDirect || candidate !== p.expected)
   return {
     start,
     family,
@@ -90,6 +107,10 @@ export function clockTrial(state, row, p, metres, core) {
     standard,
     original,
     focused,
+    weighted,
+    direct,
+    bucket,
+    samples: local.length,
   }
 }
 export function scoreClock(state, p, row, core) {
@@ -116,7 +137,36 @@ export function scoreClock(state, p, row, core) {
   const residual = Math.max(-120, Math.min(120, Math.round((stamp - c.start) / 1000) - c.base))
   sample(g.errors, residual)
   sample(state.clock.segments[c.id], residual)
-  const result = { baseline, candidate, error, applied: c.applied, lead: stamp - p.issued }
+  const result = {
+    baseline,
+    candidate,
+    error,
+    applied: c.applied,
+    issued: p.issued,
+    lead: stamp - p.issued,
+  }
+  if (c.direct != null) {
+    const groups = (state.clock.direct ??= {})
+    const g = (groups[c.bucket] ??= empty())
+    const a = Math.abs(c.weighted - stamp),
+      b = Math.abs(c.direct - stamp)
+    g.errors.push([a, b])
+    if (g.errors.length > 200) {
+      const [oldA, oldB] = g.errors.shift()
+      g.baseline -= oldA
+      g.candidate -= oldB
+      g.miss -= Number(!core.onTarget(oldA))
+      g.trialMiss -= Number(!core.onTarget(oldB))
+    }
+    g.n = g.errors.length
+    g.baseline += a
+    g.candidate += b
+    g.miss += Number(!core.onTarget(a))
+    g.trialMiss += Number(!core.onTarget(b))
+    result.weighted = a
+    result.direct = b
+    result.usedDirect = c.candidate === c.direct
+  }
   // Older in-flight forecasts have no matched challenger. Compare only
   // forecasts that disagree so identical predictions cannot open the gate.
   if (c.focused != null && c.focused !== c.original) {
@@ -128,7 +178,7 @@ export function scoreClock(state, p, row, core) {
     pair.candidate += result.focused
     pair.miss += Number(!core.onTarget(result.original))
     pair.trialMiss += Number(!core.onTarget(result.focused))
-    result.switched = c.candidate === c.focused
+    result.switched = (c.weighted ?? c.candidate) === c.focused
   }
   return result
 }
@@ -146,16 +196,24 @@ export function clockStats(history, checks) {
   }
   const ahead = rows.filter((x) => x.lead >= 60000 && x.lead <= 300000)
   const switched = rows.filter((x) => x.switched)
+  const direct = rows.filter((x) => x.usedDirect)
   const original = (set) =>
     report(
       'error',
-      set.map((x) => (x.switched ? { error: x.original } : x)),
+      set.map((x) => ({ error: x.switched ? x.original : (x.weighted ?? x.error) })),
     )
   return {
     n,
     original: original(rows),
     switched: switched.length
-      ? { n: switched.length, original: report('original', switched), selected: report('error', switched) }
+      ? {
+          n: switched.length,
+          original: report('original', switched),
+          selected: report('focused', switched),
+        }
+      : null,
+    direct: direct.length
+      ? { n: direct.length, base: report('weighted', direct), selected: report('error', direct) }
       : null,
     checks,
     ahead: ahead.length

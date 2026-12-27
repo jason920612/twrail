@@ -359,3 +359,14 @@ intent BoundedOffset<i64>(predicted:-20000..20000, step:0..30) -> 0..30 {
 fn boundedOffset implements BoundedOffset {
     return [predicted,step] = predicted>=30 ? 0 : (predicted+step>30 ? 30-predicted : step);
 }
+
+// Equal weight for the two central residuals of one directed section.
+// Round the running time to a second and preserve the physical minimum.
+intent SectionMedian<i64>(base:60..5000, lower:-120..120, upper:-120..120, minimum:1..5000) -> 1..5120 {
+    uses [];
+    ensures result == ((base*2+lower+upper+1)/2 < minimum ? minimum : (base*2+lower+upper+1)/2);
+}
+fn sectionMedian implements SectionMedian {
+    let duration [base,lower,upper] = (base*2+lower+upper+1)/2;
+    return [duration,minimum] = duration<minimum ? minimum : duration;
+}
