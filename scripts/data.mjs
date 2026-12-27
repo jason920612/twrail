@@ -1,4 +1,4 @@
-import { study } from '../src/minute-study.js'
+import { study, distinctUpdates } from '../src/minute-study.js'
 import { normalizeHSR } from '../src/hsr.js'
 import {
   blankFilter,
@@ -346,11 +346,12 @@ function blindStats(now) {
     .split('\n')
     .flatMap((line) => JSON.parse(line).raw)
     .filter((r) => r.at < 60 * Math.floor((now / 1000 - 120) / 60))
-  const { reports, matched, errors } = study(rows, route, rail)
+  const { reports, matched, errors } = study(distinctUpdates(rows), route, rail)
   const score = (xs) =>
     xs.length
       ? {
           mae: (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(2),
+          p95: xs.slice().sort((a, b) => a - b)[Math.ceil(xs.length * 0.95) - 1],
           hits: xs.filter((x) => x <= 15).length,
         }
       : null
@@ -362,6 +363,8 @@ function blindStats(now) {
     current: score(errors.current),
     next: score(errors.next),
     baseline: score(errors.midpoint),
+    intervalCurrent: score(errors.intervalCurrent),
+    intervalNext: score(errors.intervalNext),
   }
   return lastStudy
 }
@@ -379,8 +382,8 @@ async function refreshMetro() {
       const raw = ingestMetro(metro, rows, now, network, route, rail)
       if (raw.length)
         fs.appendFileSync('local/blind-' + date(now) + '.jsonl', JSON.stringify({ at: now, raw }) + '\n')
+      if (raw.length) save('local/metro.json', metro)
       if (metro.at > last) {
-        save('local/metro.json', metro)
         fs.appendFileSync(
           'local/metro-' + date(now) + '.jsonl',
           JSON.stringify({ at: now, trips: metroTrips(metro, now, route, rail) }) + '\n',

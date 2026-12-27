@@ -1,8 +1,10 @@
+import { runtimeModel, predictRuntime, updateRuntime } from './interval-runtime.js'
 import { condition } from './quantized.js'
 
 // All inputs to this learner are minute bins. Score against a separate array
 // only after every prediction, including next-station forecasts, is frozen.
 export function predictMinutes(input, route, core) {
+  const grids = new Map()
   const incoming = new Map(),
     sections = new Map(),
     pools = new Map(),
@@ -18,7 +20,8 @@ export function predictMinutes(input, route, core) {
     const candidates = options.filter(
       (p) => r.minute > p.minute && Math.abs(60 * (r.minute - p.minute) - p.base) <= 85,
     )
-    let estimate = { center: r.minute * 60 + 30, sigma: 17.32 }
+    let estimate = { center: r.minute * 60 + 30, sigma: 17.32 },
+      departure = estimate
     if (candidates.length === 1) {
       const p = candidates[0]
       incoming.set(
@@ -26,7 +29,10 @@ export function predictMinutes(input, route, core) {
         options.filter((o) => o !== p),
       )
       estimate = condition(r.minute, p.forecast, core, 1000, false)
+      departure = updateRuntime(p, r.minute, core)
       results.set(r.id, {
+        intervalCurrent: departure.center,
+        intervalNext: Math.round(p.interval.center),
         current: estimate.center,
         next: Math.round(p.forecast.center),
         low: estimate.low,
@@ -58,13 +64,30 @@ export function predictMinutes(input, route, core) {
         section.length,
       ) / 1000
     const forecast = { center: estimate.center + transit, sigma: Math.hypot(estimate.sigma, 18) }
+    const k = r.station + '-' + r.next
+    if (!grids.has(k)) grids.set(k, runtimeModel(base))
+    const grid = grids.get(k)
+    const interval = predictRuntime(grid, departure)
     const dest = [r.day, r.dest, r.next].join('/')
     incoming.set(dest, [
       ...(incoming.get(dest) || []).filter((o) => r.minute - o.minute <= 6),
-      { forecast, section, pool, minute: r.minute, base },
+      { interval, departure, grid, forecast, section, pool, minute: r.minute, base },
     ])
   }
   return results
+}
+// A backend restart can repeat an entire batch. Drop only identical
+// source updates before masking. Distinct reports within a minute remain
+// ambiguous and the predictor cannot use their within-minute ordering.
+export function distinctUpdates(rows) {
+  const seen = new Set()
+  return rows.filter((r) => {
+    if (!r.station) return true
+    const key = [r.day, r.at, r.station, r.next, r.dest].join('/')
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
 }
 export function study(rows, route, core) {
   const masked = rows.map(({ station, next, dest, at, day }, id) => ({
@@ -76,10 +99,12 @@ export function study(rows, route, core) {
     id,
   }))
   const estimates = predictMinutes(masked, route, core)
-  const errors = { zero: [], midpoint: [], current: [], next: [] }
+  const errors = { intervalCurrent: [], intervalNext: [], zero: [], midpoint: [], current: [], next: [] }
   let covered = 0
   for (const [id, p] of estimates) {
     const at = rows[id].at
+    errors.intervalCurrent.push(Math.abs(at - p.intervalCurrent))
+    errors.intervalNext.push(Math.abs(at - p.intervalNext))
     errors.zero.push(at % 60)
     errors.midpoint.push(Math.abs((at % 60) - 30))
     errors.current.push(Math.abs(at - p.current))

@@ -330,6 +330,9 @@ test('minute-only study freezes the next prediction before conditioning and reje
   const y = run([a, { ...b, minute: 13 }]).get(1)
   assert.equal(x.next, 750)
   assert.equal(y.next, x.next)
+  assert.equal(x.intervalNext, 750)
+  assert.equal(y.intervalNext, x.intervalNext)
+  assert.notEqual(x.intervalCurrent, y.intervalCurrent)
   assert.notEqual(x.current, y.current)
   assert.deepEqual(run([b, a]).get(1), x)
   assert.equal(run([a, b, { ...b, id: 2 }]).size, 0)
@@ -340,6 +343,7 @@ test('minute-only study freezes the next prediction before conditioning and reje
   ]
   const z = study(rows, path, core)
   assert.equal(z.errors.next[0], 25)
+  assert.equal(study([{ ...a, at: 659 }, rows[1]], path, core).errors.intervalNext[0], 25)
   assert.equal(study([{ ...a, at: 659 }, rows[1]], path, core).errors.next[0], 25)
 })
 import { useGrowth, growingDelay } from './quantized.js'
@@ -430,4 +434,25 @@ test('JR overlap takes newest observation, preserves section motion and stops at
   assert.equal(a.calls[1][1], b.calls[1][1])
   const itinerary = plans([a], '0415', '0416', a.calls[0][1], route, core)
   assert.equal(itinerary[0].legs.length, 1)
+})
+import { runtimeModel, predictRuntime, learnRuntime } from './interval-runtime.js'
+test('interval likelihood learns durations inside minute boundaries without collapsing on outliers', () => {
+  const grid = runtimeModel(120),
+    dep = { center: 600 + 15, sigma: 4 }
+  const initial = predictRuntime(grid, dep)
+  for (let i = 0; i < 12; i++) learnRuntime(grid, dep, 13)
+  const later = predictRuntime(grid, dep)
+  assert.ok(later.center > initial.center + 30)
+  assert.ok(later.center < dep.center + 210)
+  assert.ok(later.sigma < initial.sigma)
+  learnRuntime(grid, dep, 25)
+  const updated = predictRuntime(grid, dep)
+  assert.ok(Math.abs(updated.center - later.center) < 2)
+  assert.ok(Math.abs(grid.reduce((s, g) => s + g.weight, 0) - 1) < 1e-6)
+})
+import { distinctUpdates } from './minute-study.js'
+test('duplicate source batches do not remove distinct same-minute reports', () => {
+  const a = { station: 'A', next: 'B', dest: 'C', at: 101, day: 'D' },
+    b = { ...a, at: 102 }
+  assert.deepEqual(distinctUpdates([a, { ...a }, b, a]), [a, b])
 })

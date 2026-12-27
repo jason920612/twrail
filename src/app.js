@@ -1219,8 +1219,11 @@ function metroCard() {
           (b.matched
             ? '<small>平均絕對誤差 · 15 秒內比例</small>' +
               group('固定第 30 秒', score(b.baseline)) +
-              group('已知當前分鐘', score(b.current)) +
-              group('提前預測下一筆', score(b.next))
+              group('已知分鐘 · 原模型', score(b.current)) +
+              group('已知分鐘 · 區間學習', score(b.intervalCurrent)) +
+              group('預測下一筆 · 原模型', score(b.next)) +
+              group('預測下一筆 · 區間學習', score(b.intervalNext)) +
+              group('下一筆誤差 P95', b.next.p95 + ' → ' + b.intervalNext.p95 + ' 秒')
             : '<p>等待相鄰站回報</p>') +
           '<p>只核對可配對的更新時間。資料以分鐘輸入，秒數留作評分。無法代表真實到站精度。</p>',
       )

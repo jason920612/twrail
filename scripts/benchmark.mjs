@@ -1,4 +1,4 @@
-import { study } from '../src/minute-study.js'
+import { study, distinctUpdates } from '../src/minute-study.js'
 import fs from 'node:fs'
 import { geometry } from '../src/engine.js'
 const route = geometry(JSON.parse(fs.readFileSync('public/network.json')))
@@ -35,14 +35,7 @@ const records = [],
   blind = []
 for (const file of fs.readdirSync('local').sort()) {
   if (/^blind-\d+\.jsonl$/.test(file)) {
-    const seen = new Set()
-    for (const snap of load('local/' + file))
-      for (const row of snap.raw) {
-        const key = [row.at, row.station, row.dest].join('/')
-        if (row.station && seen.has(key)) continue
-        seen.add(key)
-        blind.push({ ...row, day: file })
-      }
+    for (const snap of load('local/' + file)) for (const row of snap.raw) blind.push({ ...row, day: file })
   }
   const match = /^tw(\d{8})\.jsonl$/.exec(file)
   if (match && fs.existsSync('local/' + match[1] + '.json')) {
@@ -136,5 +129,9 @@ const growth = Object.fromEntries(
   ]),
 )
 console.log(
-  JSON.stringify({ tdx, growth, tracked: measure(records), beforeTracking: measure(blind) }, null, 2),
+  JSON.stringify(
+    { tdx, growth, tracked: measure(records), beforeTracking: measure(distinctUpdates(blind)) },
+    null,
+    2,
+  ),
 )
