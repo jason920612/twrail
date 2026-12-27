@@ -1,3 +1,4 @@
+import { scoreDeadlines, deadlineStats } from './metro-deadlines.mjs'
 import { metroLines, metroTiming } from '../src/metro.js'
 import { spanCorrection } from '../src/metro-spans.js'
 import { residualKey, shiftedRuntime, updateShift } from '../src/metro-shift.js'
@@ -20,8 +21,11 @@ function pathFor(net, r) {
 }
 // The input is already masked. Only the ordinal batch clock, inferred minute
 // window and public route are available. Freeze the entire path on issue.
-export function blindSpans(masked, net, route, core, state = {}) {
+export function blindSpans(masked, net, route, core, state = {}, nextStation) {
   const pairs = receiptForecasts(masked, route, core, (state.link ??= {}), true)
+  if (nextStation)
+    for (const [id, p] of pairs)
+      nextStation.push({ id, issued: p.issued, origin: p.origin, adaptive: p.bounded })
   const issued = new Map(state.issued),
     paths = (state.paths ??= {}),
     refined = (state.refined ??= {}),
@@ -164,9 +168,15 @@ export function compareBlindSpans(rows, net, route, core, report) {
   const masked = batchInputs(rows, core)
   const cutoff = Math.floor((((masked.at(-1)?.received ?? 0) / 31) * 2) / 3) * 31
   // Both wall clocks are confined to evaluation.
-  const forecasts = blindSpans(masked, net, route, core).filter(
-    (p) => p.issued > cutoff && rows[p.id].at - rows[p.origin].received >= 60,
+  const next = []
+  const all = blindSpans(masked, net, route, core, {}, next)
+  const start = masked.find((r) => r.received > cutoff)?.id ?? rows.length
+  const deadlines = deadlineStats(
+    scoreDeadlines(rows.slice(start), start, next.concat(all), (p) =>
+      p.issued > cutoff ? rows[p.origin].received : undefined,
+    ),
   )
+  const forecasts = all.filter((p) => p.issued > cutoff && rows[p.id].at - rows[p.origin].received >= 60)
   const stats = (xs) =>
     Object.fromEntries(
       ['base', 'trial', 'refined', 'adaptive'].map((k) => [
@@ -175,6 +185,7 @@ export function compareBlindSpans(rows, net, route, core, report) {
       ]),
     )
   return {
+    deadlines,
     all: stats(forecasts),
     byLine: Object.fromEntries(
       Object.entries(Object.groupBy(forecasts, (p) => p.line)).map(([line, xs]) => [line, stats(xs)]),

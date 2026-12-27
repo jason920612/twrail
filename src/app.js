@@ -2483,6 +2483,30 @@ function metroCard() {
       )
     : ''
   return (
+    (multi?.deadlines
+      ? card(
+          '<h3>北捷 · 提前多久看預測</h3>' +
+            group('近期進站回報', multi.deadlines.total + ' 筆') +
+            '<small>同一回報在每個時間點只計一次。平均絕對偏差 · 15 秒內比例</small>' +
+            multi.deadlines.leads
+              .map(
+                (x) =>
+                  '<h4>提前 ' +
+                  x.lead / 60 +
+                  ' 分鐘 · 配對 ' +
+                  x.n +
+                  ' 筆</h4>' +
+                  (x.n
+                    ? group('最新一筆', metric(x.latest, x.n)) +
+                      group('與前次平均', metric(x.mixed, x.n)) +
+                      group('最新預測 P95', x.latest.p95 + ' 秒') +
+                      group('有兩次以上預測', x.revised + ' 筆')
+                    : '<small>等待符合提前時間的回報</small>'),
+              )
+              .join('') +
+            '<p>只用當時已收到的分鐘與批次資訊。只有一次預測時兩種方法相同。未配對不列入比例。核對的是進站回報時間，實際停車秒數待驗證。</p>',
+        )
+      : '') +
     (multi?.n
       ? card(
           '<h3>北捷 · 多站分鐘盲測</h3>' +

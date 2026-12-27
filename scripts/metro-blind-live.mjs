@@ -1,3 +1,4 @@
+import { scoreDeadlines, deadlineStats } from './metro-deadlines.mjs'
 import { batchInputs } from '../src/receipt-study.js'
 import { distinctUpdates } from '../src/minute-study.js'
 import { blindSpans } from './metro-blind-spans.mjs'
@@ -12,8 +13,9 @@ function advance(state, rows, net, route, core) {
   const masked = batchInputs(rows, core, state.clock)
   const start = state.nextId
   for (const r of masked) r.id = state.nextId++
-  const results = blindSpans(masked, net, route, core, state.model)
-  return { start, results, tick: masked.at(-1)?.received }
+  const next = []
+  const results = blindSpans(masked, net, route, core, state.model, next)
+  return { start, results, next, tick: masked.at(-1)?.received }
 }
 export function seedBlindLive(snaps, day, net, route, core) {
   const state = newBlindLive()
@@ -30,7 +32,10 @@ export function seedBlindLive(snaps, day, net, route, core) {
 export function updateBlindLive(state, raw, day, when, net, route, core) {
   if (!raw.length || when <= state.at) return
   const rows = raw.map((r) => ({ ...r, day, received: when / 1000 }))
-  const { start, results, tick } = advance(state, rows, net, route, core)
+  const { start, results, next, tick } = advance(state, rows, net, route, core)
+  const history = (state.deadlines ??= [])
+  history.push(...scoreDeadlines(rows, start, next.concat(results), (p) => state.receipts[p.issued]))
+  if (history.length > 5000) state.deadlines = history.slice(-5000)
   for (const p of results) {
     const at = rows[p.id - start].at
     const issued = state.receipts[p.issued]
@@ -51,7 +56,8 @@ export function updateBlindLive(state, raw, day, when, net, route, core) {
 }
 export function blindLiveStats(state) {
   const xs = state?.scores
-  if (!xs?.length) return
+  const deadlines = deadlineStats(state?.deadlines)
+  if (!xs?.length) return deadlines ? { deadlines } : undefined
   const summarize = (rows) => {
     if (!rows.length) return
     const stats = (k, subset = rows) => {
@@ -75,6 +81,7 @@ export function blindLiveStats(state) {
     }
   }
   return {
+    deadlines,
     ...summarize(xs),
     byLine: Object.fromEntries(
       Object.entries(
