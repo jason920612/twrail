@@ -2094,6 +2094,7 @@ function tokyoCard() {
   if (!tokyo || w || !data.toeiStats) return ''
   const s = data.toeiStats
   const tram = s.tram
+  const paths = s.paths
   const transfer = s.transfers?.[6]
   const format = (x) => x.mae + ' 秒 · ' + ((100 * x.hits) / tram.n).toFixed(1) + '%'
   return card(
@@ -2102,6 +2103,17 @@ function tokyoCard() {
       group('已核對 / 等待後續回報', s.n + ' / ' + s.pending) +
       group('已學習站點與路線', s.groups + ' 組') +
       (s.n ? group('原始 / 校正後平均偏差', s.baseline + ' / ' + s.mae + ' 秒') : '') +
+      (s.pathCount
+        ? '<h3>都營地下鐵 · 同路徑預測</h3>' +
+          group('已有至少三筆的停站路徑', s.pathCount + ' 組') +
+          (paths
+            ? group('即時改用同路徑推估', paths.n + ' 筆') +
+              group('平均絕對偏差', paths.base.mae + ' → ' + paths.trial.mae + ' 秒') +
+              group('相差 15 秒內', paths.base.hits + ' → ' + paths.trial.hits + ' 筆') +
+              group('偏差 P95', paths.base.p95 + ' → ' + paths.trial.p95 + ' 秒')
+            : '<small>等待後續回報核對</small>') +
+          '<p>依相同路線、方向及停站順序學習。以原地圖預測的提前時間選取比較樣本，保留原公告班表。</p>'
+        : '') +
       (tram?.n
         ? '<h3>都電 · 站間時間重建</h3>' +
           group('已核對 / 公告時間已過', tram.n + ' / ' + tram.expired + ' 筆') +

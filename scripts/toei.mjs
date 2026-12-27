@@ -4,6 +4,8 @@ import { tokyoAt, replayInfo } from './replay.mjs'
 import gtfs from 'gtfs-realtime-bindings'
 import { url, readFeed, timetable, operatingDay } from './toei-static.mjs'
 import { updateTrip, scoreToei, reportToei } from '../src/toei.js'
+import { compareToei } from './toei-benchmark.mjs'
+import { newPaths } from '../src/toei-path.js'
 
 const archive = 'local/toei.zip',
   state = 'local/toei-model.json'
@@ -79,6 +81,16 @@ export function refreshToei(core, route) {
   busy = (async () => {
     try {
       await schedules()
+      if (!audit.pathModel) {
+        audit.pathModel = newPaths()
+        if (audit.at) {
+          try {
+            audit.pathModel = compareToei(route, core, null, { feed, until: audit.at }) ?? audit.pathModel
+          } catch {
+            // A damaged local archive must not block live ingestion.
+          }
+        }
+      }
       const [u, v] = await Promise.all([
         bytes(root + 'trip_update'),
         bytes(root + 'vehicle').catch(() => null),
@@ -91,10 +103,13 @@ export function refreshToei(core, route) {
       current.version = feed.info.feed_version
       snap = current
       current.receivedMs = receivedMs
-      if (audit.at >= current.at) return
+      if (audit.at > current.at) return
       const path = 'local/toei-' + Math.floor(now / 60) + '-' + receivedMs + '.json.gz'
 
       const { trips, midnight } = build(now * 1000, current, core, audit)
+      for (const t of trips)
+        if (t.pathTrial?.active) current.trips[t.day + '/' + t.id.replace('⁻', '')].pathOffsets = t.offsets
+      if (audit.at === current.at) return
       scoreToei(audit, trips, current, midnight, core, now, route)
       current.stats = reportToei(audit)
       current.legs = audit.legs
@@ -128,7 +143,7 @@ export async function tokyoData(when, core, replay = false) {
     : when <= Date.now()
       ? history.snap
       : null
-  const { trips } = build(when, current, core, live ? audit : current)
+  const { trips } = build(when, current, core, live ? { ...audit, pathModel: null } : current)
   const stats = live ? reportToei(audit) : current?.stats
   return {
     tokyo: true,

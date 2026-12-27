@@ -1,4 +1,5 @@
 import { observeTransfers, transferProfile, transferReport } from './toei-connections.js'
+import { pathTrial, learnPath, pathStats, newPaths } from './toei-path.js'
 
 // Time is expressed in local service seconds, including negative values for
 // trains which began the previous day. Stop sequence, not station name, is
@@ -63,6 +64,8 @@ export function updateTrip(t, snap, midnight, learner, core) {
     result.transferProfile = learner?.transferProfile?.[t.number]
     result.measured = row.at
     result.atSequence = row.stopped ? row.seq : undefined
+    if (row.stopped && row.at <= (snap.received ?? snap.at) && Math.abs(snap.at - row.at) <= 60)
+      result.stoppedSecond = sec(row.at)
     if (t.number === 6 && row.stopped && row.at <= snap.at && snap.at - row.at <= 60) {
       const anchor = t.calls.find((c) => c[3] === row.seq)
       const event = times.get(row.seq)
@@ -96,6 +99,13 @@ export function updateTrip(t, snap, midnight, learner, core) {
     if (!row.stopped && row.point && event?.[4] && event[1] === row.at && row.at <= snap.at)
       result.passing = { point: row.point, seq: row.seq, time: sec(row.at) }
   }
+  if (learner?.pathModel) {
+    const path = pathTrial(result, row, times, snap, midnight, learner.pathModel)
+    if (path) {
+      result.pathTrial = path
+      if (path.active) result.offsets = { ...offsets, ...path.offsets }
+    }
+  } else if (row?.pathOffsets) result.offsets = { ...row.pathOffsets }
   return result
 }
 // Weighted isotonic regression after subtracting minimum running times.
@@ -116,7 +126,13 @@ export function motionTimes(t, route, core) {
     offsets.push(offset)
     const correction = Math.max(t.offsets?.[call[3]] || 0, (t.tramFloor?.[call[3]] ?? -Infinity) - call[1])
     const weight = call[3] === t.atSequence ? 1000000 : 1
-    for (const time of [call[1], call[2]]) {
+    // A previous published departure can be later than a subsequent stop
+    // report. Anchor only the map trajectory, leaving passenger calls intact.
+    const arrival =
+      call[3] === t.atSequence && Number.isFinite(t.stoppedSecond)
+        ? Math.min(call[1], t.stoppedSecond)
+        : call[1]
+    for (const time of [arrival, call[2]]) {
       const b = { value: time + correction - offset, weight, n: 1 }
       while (blocks.length && blocks.at(-1).value > b.value) {
         const prev = blocks.pop()
@@ -190,6 +206,7 @@ function alignPass(t, values, offsets, route, core) {
 export function scoreToei(audit, trips, snap, midnight, core, issued, route) {
   if (!snap || snap.at <= audit.at) return
   const { pending, bias, history } = audit
+  const model = (audit.pathModel ??= newPaths())
   const profiles = audit.transferProfile || {}
   for (const t of trips) {
     const trip = t.day + '/' + t.id.replace('⁻', ''),
@@ -222,6 +239,15 @@ export function scoreToei(audit, trips, snap, midnight, core, issued, route) {
       }
     }
     const motion = route ? motionTimes(t, route, core) : null
+    const path = t.pathTrial
+    const alternate =
+      route && path && Object.keys(path.offsets).length
+        ? motionTimes(
+            { ...t, offsets: path.active ? path.previous : { ...t.offsets, ...path.offsets } },
+            route,
+            core,
+          )
+        : motion
     observeTransfers(audit, t, row, events, motion, midnight, issued, profiles[t.number])
     const previous =
       route && t.tramFloor ? motionTimes({ ...t, tramFloor: undefined }, route, core) : motion
@@ -247,6 +273,7 @@ export function scoreToei(audit, trips, snap, midnight, core, issued, route) {
         const diff = ev[1] - f.eta
         if (Math.abs(diff) > 3600) continue
         f.done = true
+        if (f.path) learnPath(model, f.path, ev[1])
         if (Number.isFinite(f.tram)) {
           const samples = (audit.tram ??= [])
           samples.push({
@@ -273,11 +300,13 @@ export function scoreToei(audit, trips, snap, midnight, core, issued, route) {
         b.n++
       }
       const eta = midnight + (motion?.[i][1] ?? a)
+      const other = midnight + (alternate?.[i][1] ?? a)
+      const base = path?.active ? other : eta
       const rebuilt = t.tramFloor?.[seq] != null && seq > row.seq && ev?.[1] > 0
       if (
         !f &&
-        eta - issued >= 60 &&
-        eta - issued <= 300 &&
+        base - issued >= 60 &&
+        base - issued <= 300 &&
         ev?.[3] === 60 &&
         !ev[4] &&
         (ev[1] > issued || rebuilt)
@@ -287,12 +316,25 @@ export function scoreToei(audit, trips, snap, midnight, core, issued, route) {
           raw: ev[1],
           issued,
           candidate: bias[group]?.value || 0,
+          ...(path?.keys[seq]
+            ? {
+                path: {
+                  key: path.keys[seq],
+                  line: t.number,
+                  anchor: path.anchor,
+                  base,
+                  trial: path.active ? eta : other,
+                  active: path.active,
+                },
+              }
+            : {}),
           ...(t.number === 6 && previous ? { tram: midnight + previous[i][1], tramVersion: 2 } : {}),
         }
     }
   }
   for (const [id, f] of Object.entries(pending)) if (issued - f.eta > 7200) delete pending[id]
   audit.history = history.slice(-10000)
+  model.history = model.history.slice(-10000)
   for (const [key, p] of Object.entries(audit.transferPending || {}))
     if (issued - p.expected > 3600) delete audit.transferPending[key]
   audit.transferProfile = transferProfile(audit.transferSamples)
@@ -314,6 +356,8 @@ export function reportToei(audit) {
   return {
     n,
     transfers: transferReport(audit.transferSamples),
+    paths: pathStats(audit.pathModel),
+    pathCount: Object.values(audit.pathModel?.paths || {}).filter((xs) => xs.length >= 3).length,
     tram: samples.length
       ? {
           n: samples.length,

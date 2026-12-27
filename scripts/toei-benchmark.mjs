@@ -3,17 +3,19 @@ import fs from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { readFeed, timetable, operatingDay } from './toei-static.mjs'
 import { updateTrip, scoreToei, motionTimes, reportToei } from '../src/toei.js'
+import { newPaths } from '../src/toei-path.js'
 
 // Replay only local files. Reconstruct the state from an empty learner in
 // ingestion order so that a later revision cannot influence an earlier ETA.
-export function compareToei(route, core, report) {
-  const files = tokyoFiles('local')
+export function compareToei(route, core, report, seed) {
+  const files = tokyoFiles('local').slice(seed ? -240 : 0)
   if (!files.length || !fs.existsSync('local/toei.zip')) return null
-  const feed = readFeed(fs.readFileSync('local/toei.zip'))
-  const audit = { pending: {}, bias: {}, history: [], at: 0 }
+  const feed = seed?.feed ?? readFeed(fs.readFileSync('local/toei.zip'))
+  const audit = { pending: {}, bias: {}, history: [], at: 0, pathModel: newPaths() }
   const baseline = { pending: {}, bias: {}, history: [], at: 0 }
   const trials = new Map(),
     paired = []
+  const stops = { n: 0, conflicts: 0 }
   let date,
     base,
     accepted = 0
@@ -21,6 +23,7 @@ export function compareToei(route, core, report) {
     const snap = JSON.parse(gunzipSync(fs.readFileSync('local/' + file)))
     if (
       snap.at <= audit.at ||
+      (seed && snap.at > seed.until) ||
       snap.at > snap.received ||
       (snap.version && snap.version !== feed.info.feed_version)
     )
@@ -34,6 +37,10 @@ export function compareToei(route, core, report) {
     const midnight = Math.floor((when + 32400000) / 86400000) * 86400 - 32400
     const active = base.filter((t) => snap.trips[t.day + '/' + t.id.replace('⁻', '')])
     const trips = active.map((t) => updateTrip(t, snap, midnight, audit, core)).filter(Boolean)
+    if (seed) {
+      scoreToei(audit, trips, snap, midnight, core, snap.received, route)
+      continue
+    }
     // Fix the comparison cohort using the former map's issue times. A
     // shifted ETA outside 1–5 minutes must not silently drop a hard case.
     const original = active
@@ -43,6 +50,14 @@ export function compareToei(route, core, report) {
       .map((t) => ({ ...t, tramFloor: undefined }))
     scoreToei(baseline, original, snap, midnight, core, snap.received, route)
     for (const t of trips) {
+      if (t.atSequence != null) {
+        const index = t.calls.findIndex((c) => c[3] === t.atSequence)
+        if (index >= 0) {
+          const [, arrival, departure] = motionTimes(t, route, core)[index]
+          stops.n++
+          if (t.measured < midnight + arrival || t.measured > midnight + departure) stops.conflicts++
+        }
+      }
       if (t.number !== 6) continue
       const id = t.day + '/' + t.id.replace('⁻', '')
       const events = new Map(snap.trips[id].times.map((x) => [x[0], x]))
@@ -62,8 +77,11 @@ export function compareToei(route, core, report) {
     scoreToei(audit, trips, snap, midnight, core, snap.received, route)
     accepted++
   }
+  if (seed) return { ...audit.pathModel, history: [] }
   return {
     snapshots: accepted,
+    stops,
+    paths: reportToei(audit).paths,
     transfers: reportToei(audit).transfers,
     tramAtNewIssue: reportToei(audit).tram,
     tramAtOriginalIssue: {
