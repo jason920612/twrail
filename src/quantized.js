@@ -1,4 +1,11 @@
-import { trafficAhead, trafficDelay, trafficSample, useTraffic } from './tra-traffic.js'
+import {
+  trafficAhead,
+  trafficDelay,
+  trafficSample,
+  useTraffic,
+  scaledTraffic,
+  learnTrafficScale,
+} from './tra-traffic.js'
 import { learnDrift } from './tra-drift.js'
 import { recordMethods, serviceBand } from './tra-method.js'
 import { delayBand, horizonBand, intervalLimits, intervalTrial, learnIntervals } from './tra-intervals.js'
@@ -157,6 +164,7 @@ export function updateFilter(filter, trips, snap, core, route) {
     byId = new Map(trips.map((t) => [t.id, t]))
   const losses = (filter.losses ??= { n: 0, carry: 0, filtered: 0, selected: 0 })
   const pairs = []
+  const impacts = []
   const comparison = (losses.growth ??= {
     n: 0,
     misses: 0,
@@ -244,7 +252,14 @@ export function updateFilter(filter, trips, snap, core, route) {
           method === 'growth' ? trend : selectDelay(prior.center, old.minute, method)
         const base = predict(old.method)
         const extra = trafficDelay(old, index, s)
+        const shared = old.useTraffic ? scaledTraffic(extra, old.trafficFactor) : 0
         if (extra) {
+          impacts.push({
+            key: serviceBand(t, old.minute),
+            delta: base - row.delay * 60,
+            extra,
+            used: old.useTraffic ? shared : null,
+          })
           const raw = gap(base, row.delay),
             candidate = gap(base + extra, row.delay)
           traffic.n++
@@ -255,7 +270,6 @@ export function updateFilter(filter, trips, snap, core, route) {
           traffic.better += Number(candidate < raw)
           traffic.worse += Number(candidate > raw)
         }
-        const shared = old.useTraffic ? extra : 0
         const selected = gap(base + shared, row.delay)
         // Replay the exact choice saved before the current batch, including
         // the old traffic gate. Do not train on this batch until it is scored.
@@ -294,7 +308,10 @@ export function updateFilter(filter, trips, snap, core, route) {
                   previous.method,
                 )
           const other = gap(
-            skipped + (previous.useTraffic ? trafficDelay(previous, index, s) : 0),
+            skipped +
+              (previous.useTraffic
+                ? scaledTraffic(trafficDelay(previous, index, s), previous.trafficFactor)
+                : 0),
             row.delay,
           )
           sync.n++
@@ -327,6 +344,7 @@ export function updateFilter(filter, trips, snap, core, route) {
   }
   learnDrift(filter, outcomes, core)
   const groups = recordMethods(losses, pairs, core)
+  const scales = learnTrafficScale(losses, impacts, core)
   const ranges = learnIntervals(filter, intervals)
   filter.outcomes = outcomes
   filter.at = snap.at
@@ -342,6 +360,7 @@ export function updateFilter(filter, trips, snap, core, route) {
         ? trafficAhead(byId.get(id), state, samples, route, core)
         : null
     state.useTraffic = useTraffic(traffic)
+    state.trafficFactor = scales[serviceBand(byId.get(id), state.minute)]?.factor ?? 1
   }
 }
 export const blankFilter = () => ({ at: 0, trains: {} })
@@ -355,7 +374,7 @@ export function inferCalls(t, state, refs, core, now) {
     if (i > state.index) est = advance(t, { ...est, index: i - 1 }, i, refs, core)
     const age = Math.max(0, (now - state.at) / 1000)
     const selected =
-      (state.useTraffic ? trafficDelay(state, i, s) : 0) +
+      (state.useTraffic ? scaledTraffic(trafficDelay(state, i, s), state.trafficFactor) : 0) +
       (state.method === 'growth'
         ? growingDelay(t, state, i, core)
         : selectDelay(est.center, state.minute, state.method))

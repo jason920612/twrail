@@ -391,8 +391,19 @@ async function auditPredictions(region) {
     if (!jp) {
       const filter = secondsState(day, data.trains, now)
       data.delayState = filter.trains
-      if (lockMethods(points, day, data.trains, filter, latest.tw, Date.now(), rail))
-        save('local/tra-points.json', points)
+      const issued = Date.now()
+      const changed = lockMethods(points, day, data.trains, filter, latest.tw, issued, rail)
+      const scaled = lockMethods(
+        (points.scale ??= {}),
+        day,
+        data.trains,
+        filter,
+        latest.tw,
+        issued,
+        rail,
+        true,
+      )
+      if (changed || scaled) save('local/tra-points.json', points)
       const yesterday = date(now - 86400000)
       data.trains = data.trains.concat(previousService(read('local/' + yesterday + '.json', []), yesterday))
       data.hsr = highSpeed(day, yesterday)
@@ -672,7 +683,10 @@ export function setup(server) {
         const filter = secondsState(day, today, when)
         result.delayState = filter.trains
         result.intervalScore = { ...filter.losses, latest: filter.latest, method: strategy(filter.losses) }
-        if (liveView) result.intervalScore.forward = methodSummary(points)
+        if (liveView) {
+          result.intervalScore.forward = methodSummary(points)
+          result.intervalScore.scaleForward = methodSummary(points.scale ?? {})
+        }
         result.trains = today.concat(previousService(yesterday, previous))
       }
       res.end(JSON.stringify(result))

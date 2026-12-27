@@ -59,3 +59,60 @@ export function trafficDelay(state, index, station) {
 export function useTraffic(s) {
   return !!s && s.n >= 20 && s.miss <= s.rawMiss && s.better > s.worse && s.candidate < 0.95 * s.raw
 }
+
+export function scaledTraffic(seconds, factor = 1) {
+  return Math.min(300, Math.round(seconds * factor))
+}
+
+const empty = () => ({ gap: 0, round: 0, truncate: 0, nominal: 0, miss: 0 })
+function score(stats, delta, core) {
+  const gap = core.minuteLoss(delta, 30, 60)
+  stats.gap += gap
+  stats.round += core.minuteLoss(delta, 30, 30)
+  stats.truncate += core.minuteLoss(delta, 0, 60)
+  stats.nominal += Math.abs(delta)
+  stats.miss += Number(gap > 15)
+}
+
+// All candidates share the same delay estimate and the same previous
+// fleet snapshot. Only the response to the leading trains differs.
+export function learnTrafficScale(losses, rows, core) {
+  const model = (losses.scales ??= { groups: {}, changed: 0, original: empty(), chosen: empty() })
+  const touched = new Set()
+  for (const { key, delta, extra, used } of rows) {
+    const group = (model.groups[key] ??= {
+      n: 0,
+      batches: 0,
+      factor: 1,
+      trials: { 1: empty(), 0.5: empty(), 2: empty() },
+    })
+    touched.add(group)
+    group.n++
+    for (const [factor, stats] of Object.entries(group.trials))
+      score(stats, delta + scaledTraffic(extra, Number(factor)), core)
+    if (used != null && used !== extra) {
+      model.changed++
+      score(model.original, delta + extra, core)
+      score(model.chosen, delta + used, core)
+    }
+  }
+  for (const g of touched) {
+    g.batches++
+    g.factor = 1
+    if (g.n < 30 || g.batches < 3) continue
+    const base = g.trials[1]
+    for (const factor of [0.5, 2]) {
+      const x = g.trials[factor]
+      if (
+        x.gap < base.gap * 0.97 &&
+        x.gap < g.trials[g.factor].gap &&
+        x.round <= base.round &&
+        x.truncate <= base.truncate &&
+        x.nominal <= base.nominal &&
+        x.miss <= base.miss
+      )
+        g.factor = factor
+    }
+  }
+  return model.groups
+}

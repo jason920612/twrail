@@ -2,7 +2,7 @@ import { profiles, inferCalls, distinctReports } from '../src/quantized.js'
 
 // Compare only changed stop forecasts, frozen before any new TDX snapshot.
 // The later label is a reported minute of delay, not an arrival timestamp.
-export function lockMethods(audit, day, trips, filter, snap, now, core) {
+export function lockMethods(audit, day, trips, filter, snap, now, core, scale = false) {
   if (
     !snap?.at ||
     filter?.at !== snap.at ||
@@ -50,9 +50,14 @@ export function lockMethods(audit, day, trips, filter, snap, now, core) {
   const refs = profiles(trips)
   for (const t of trips) {
     const state = filter.trains[t.id]
-    if (!state?.methodSamples || state.at !== snap.at) continue
+    if (!state || state.at !== snap.at) continue
+    if (
+      scale ? !state.useTraffic || !state.traffic || (state.trafficFactor ?? 1) === 1 : !state.methodSamples
+    )
+      continue
     const chosen = inferCalls(t, state, refs, core, now).calls
-    const original = inferCalls(t, { ...state, method: state.defaultMethod }, refs, core, now).calls
+    const prior = scale ? { ...state, trafficFactor: 1 } : { ...state, method: state.defaultMethod }
+    const original = inferCalls(t, prior, refs, core, now).calls
     for (let i = state.index + 1; i < t.calls.length; i++) {
       const [s, scheduled] = t.calls[i]
       if (chosen[i][1] === original[i][1] || t.calls.some((c, k) => k !== i && c[0] === s)) continue

@@ -1,3 +1,4 @@
+import { learnTrafficScale, scaledTraffic } from './tra-traffic.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -71,4 +72,72 @@ test('Live comparison freezes both stop forecasts before the later minute arrive
   const late = now + 5500000
   lockMethods(restored, day, [t], { at: late, trains: {} }, { at: late, rows: [] }, late, core)
   assert.equal(methodSummary(restored).expired, 1)
+})
+
+test('TRA isolates traffic response by group and reverses it when later batches disagree', () => {
+  const key = 'local-late'
+  const losses = {}
+  const batch = (delta, used) => Array.from({ length: 10 }, () => ({ key, delta, extra: 60, used }))
+  for (let i = 0; i < 2; i++) assert.equal(learnTrafficScale(losses, batch(-120, 60), core)[key].factor, 1)
+  assert.equal(learnTrafficScale(losses, batch(-120, 60), core)[key].factor, 2)
+  assert.equal(losses.scales.changed, 0)
+  learnTrafficScale(losses, batch(-120, 120), core)
+  assert.equal(losses.scales.changed, 10)
+  assert.equal(losses.scales.chosen.gap, 0)
+  assert.equal(losses.scales.original.gap, 300)
+  const groups = learnTrafficScale(
+    losses,
+    [...batch(0, 120), ...batch(0, 120), ...batch(0, 120), ...batch(0, 120)],
+    core,
+  )
+  assert.notEqual(groups[key].factor, 2)
+  assert.equal(scaledTraffic(200, 2), 300)
+  assert.equal(scaledTraffic(15, 0.5), 8)
+})
+
+test('TRA freezes the traffic-only comparison separately from changes to the underlying delay method', () => {
+  const now = Date.parse('2026-12-27T08:00:00+08:00')
+  const trains = [
+    {
+      id: '7',
+      kind: '區間',
+      calls: [
+        ['A', 28400, 28500],
+        ['B', 29100, 29160],
+      ],
+    },
+  ]
+  const state = {
+    method: 'carry',
+    minute: 5,
+    index: 0,
+    at: now,
+    center: 300,
+    low: 270,
+    high: 360,
+    sigma: 12,
+    useTraffic: true,
+    trafficFactor: 2,
+    traffic: { seconds: { B: 60 }, extra: 60, until: -1 },
+  }
+  const filter = { at: now, trains: { 7: state } },
+    audit = {}
+  lockMethods(audit, '20261227', trains, filter, { at: now, rows: [] }, now, core, true)
+  const p = audit.pending['20261227|7|B']
+  assert.equal(p.original, 360)
+  assert.equal(p.chosen, 420)
+  const at = now + 780000
+  const restored = structuredClone(audit)
+  lockMethods(
+    restored,
+    '20261227',
+    trains,
+    { at, trains: {} },
+    { at, rows: [{ id: '7', station: 'B', delay: 7 }] },
+    at,
+    core,
+    true,
+  )
+  assert.equal(methodSummary(restored).original, 30)
+  assert.equal(methodSummary(restored).chosen, 0)
 })

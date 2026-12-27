@@ -1011,7 +1011,9 @@ function detail() {
         t.prediction.n +
         ' 筆）'
       : '') +
-    (!w && t.sharedDelay ? '<br>同向前車增延 · 後續預留最多 ' + duration(t.sharedDelay) : '') +
+    (!w && t.sharedDelay
+      ? '<br>同向前車增延 × ' + (t.trafficFactor ?? 1) + ' · 後續預留最多 ' + duration(t.sharedDelay)
+      : '') +
     (t.constraint
       ? ' · 前車 ' + esc(t.constraint.leader) + ' 影響約 ' + Math.ceil(t.constraint.seconds / 60) + ' 分'
       : '') +
@@ -2229,6 +2231,27 @@ function intervalCard() {
   const r = m.ranges
   const choice = m.methods,
     live = m.forward
+  const scale = m.scales,
+    locked = m.scaleForward
+  const scaling = scale?.changed
+    ? card(
+        '<h3>台鐵 · 前車延誤影響</h3>' +
+          group('分組調整', scale.changed + ' 筆') +
+          group(
+            '平均區間外偏差',
+            (scale.original.gap / scale.changed).toFixed(1) +
+              ' → ' +
+              (scale.chosen.gap / scale.changed).toFixed(1) +
+              ' 秒',
+          ) +
+          group('超出區間逾 15 秒', scale.original.miss + ' → ' + scale.chosen.miss + ' 筆') +
+          (locked
+            ? group('即時鎖定 · 已核對 / 等待', locked.n + ' / ' + locked.pending + ' 筆') +
+              (locked.n ? group('即時區間外偏差', locked.original + ' → ' + locked.chosen + ' 秒') : '')
+            : '') +
+          '<p>依車種與誤點程度比較前車影響減半、原值和加倍。只統計調整幅度不同的預測，核對的是後續誤點分鐘。</p>',
+      )
+    : ''
   const comparisonRow = (name, k) =>
     group(
       name,
@@ -2237,25 +2260,27 @@ function intervalCard() {
         (choice.chosen[k] / choice.changed).toFixed(1) +
         ' 秒',
     )
-  const methods = choice?.n
-    ? card(
-        '<h3>台鐵 · 分組預測</h3>' +
-          group('改變推估 / 跨站回放', choice.changed + ' / ' + choice.n + ' 筆') +
-          (choice.changed
-            ? '<small>只比較改變的預測 · 全網 → 分組</small>' +
-              comparisonRow('平均區間外偏差', 'gap') +
-              comparisonRow('假設四捨五入', 'round') +
-              comparisonRow('假設截斷', 'truncate') +
-              group('超出區間逾 15 秒', choice.original.miss + ' → ' + choice.chosen.miss + ' 筆')
-            : '') +
-          (live
-            ? group('即時鎖定 · 已核對 / 等待', live.n + ' / ' + live.pending + ' 筆') +
-              (live.n ? group('即時區間外偏差', live.original + ' → ' + live.chosen + ' 秒') : '') +
-              group('逾期未配對', live.expired + ' 筆')
-            : '') +
-          '<p>依車種與誤點分組，逐批比較沿用誤點和站間追回時間。即時驗證只鎖定未來 1 至 60 分鐘的停靠站，核對後續分鐘回報，無法確認實際到站秒數。</p>',
-      )
-    : ''
+  const methods =
+    scaling +
+    (choice?.n
+      ? card(
+          '<h3>台鐵 · 分組預測</h3>' +
+            group('改變推估 / 跨站回放', choice.changed + ' / ' + choice.n + ' 筆') +
+            (choice.changed
+              ? '<small>只比較改變的預測 · 全網 → 分組</small>' +
+                comparisonRow('平均區間外偏差', 'gap') +
+                comparisonRow('假設四捨五入', 'round') +
+                comparisonRow('假設截斷', 'truncate') +
+                group('超出區間逾 15 秒', choice.original.miss + ' → ' + choice.chosen.miss + ' 筆')
+              : '') +
+            (live
+              ? group('即時鎖定 · 已核對 / 等待', live.n + ' / ' + live.pending + ' 筆') +
+                (live.n ? group('即時區間外偏差', live.original + ' → ' + live.chosen + ' 秒') : '') +
+                group('逾期未配對', live.expired + ' 筆')
+              : '') +
+            '<p>依車種與誤點分組，逐批比較沿用誤點和站間追回時間。即時驗證只鎖定未來 1 至 60 分鐘的停靠站，核對後續分鐘回報，無法確認實際到站秒數。</p>',
+        )
+      : '')
   const ranges = r?.base.n
     ? card(
         '<h3>台鐵 · 到站範圍校正</h3>' +

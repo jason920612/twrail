@@ -5,6 +5,7 @@ import { patternCalls } from './jr-service.js'
 import { interchanges } from './planner.js'
 export { plans } from './planner.js'
 import { profiles, inferCalls } from './quantized.js'
+import { scaledTraffic } from './tra-traffic.js'
 import { applyBias, biasGroup } from './precision.js'
 import { predictNext } from './model.js'
 export const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
@@ -149,7 +150,8 @@ function rawTrips(data, jp, net, route, core) {
             station: state.station,
             passing: !!state.offset,
           },
-          sharedDelay: state.useTraffic ? state.traffic?.extra : 0,
+          sharedDelay: state.useTraffic ? scaledTraffic(state.traffic?.extra ?? 0, state.trafficFactor) : 0,
+          trafficFactor: state.trafficFactor,
           delay: Math.round(state.center / 60),
           observed: live?.station,
           cars: t.kind === '新自強' ? 12 : 8,
