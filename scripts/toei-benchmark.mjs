@@ -1,3 +1,4 @@
+import { newGaps, updateGaps, gapStats } from '../src/toei-gap.js'
 import { replayStopWindows } from './toei-windows.mjs'
 import { stopWindowReport } from '../src/toei-windows.js'
 import { tokyoFiles } from './replay.mjs'
@@ -15,6 +16,7 @@ export function compareToei(route, core, report, seed) {
   if (!files.length || !fs.existsSync('local/toei.zip')) return null
   const feed = seed?.feed ?? readFeed(fs.readFileSync('local/toei.zip'))
   const audit = { pending: {}, bias: {}, history: [], at: 0, pathModel: newPaths(), tramModel: newTram() }
+  const gaps = newGaps()
   const baseline = { pending: {}, bias: {}, history: [], at: 0 }
   const trials = new Map(),
     paired = []
@@ -38,6 +40,7 @@ export function compareToei(route, core, report, seed) {
       base = timetable(feed, when)
     }
     const midnight = Math.floor((when + 32400000) / 86400000) * 86400 - 32400
+    updateGaps(gaps, snap, base, midnight, route, core)
     const active = base.filter((t) => snap.trips[t.day + '/' + t.id.replace('⁻', '')])
     const trips = active.map((t) => updateTrip(t, snap, midnight, audit, core)).filter(Boolean)
     if (seed) {
@@ -82,11 +85,13 @@ export function compareToei(route, core, report, seed) {
   }
   if (seed)
     return {
+      gaps,
       pathModel: { ...audit.pathModel, history: [] },
       tramModel: { ...audit.tramModel, history: [] },
     }
   return {
     snapshots: accepted,
+    gaps: gapStats(gaps),
     stopWindows: fs.existsSync('local/precision-tokyo.json')
       ? stopWindowReport(
           replayStopWindows(

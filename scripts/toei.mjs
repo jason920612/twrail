@@ -4,6 +4,7 @@ import { tokyoAt, replayInfo } from './replay.mjs'
 import gtfs from 'gtfs-realtime-bindings'
 import { url, readFeed, timetable, operatingDay } from './toei-static.mjs'
 import { updateTrip, scoreToei, reportToei } from '../src/toei.js'
+import { newGaps, updateGaps, gapStats, applyGap } from '../src/toei-gap.js'
 import { replayStopWindows } from './toei-windows.mjs'
 import { observeStopWindows, newStopWindows } from '../src/toei-windows.js'
 import { compareToei } from './toei-benchmark.mjs'
@@ -77,7 +78,8 @@ function build(when, latest, core, learner) {
   const midnight = Math.floor((when + 32400000) / 86400000) * 86400 - 32400
   const base = timetable(feed, when)
   const trips = base.map((t) => updateTrip(t, latest, midnight, learner, core)).filter(Boolean)
-  return { trips, midnight }
+  if (latest?.projections) for (const t of trips) applyGap(t, latest, when)
+  return { trips, midnight, base }
 }
 export function refreshToei(core, route, precision) {
   if (busy) return busy
@@ -87,7 +89,7 @@ export function refreshToei(core, route, precision) {
       if (precision && !audit.windows) {
         audit.windows = audit.at ? replayStopWindows(feed, precision, core, audit.at) : newStopWindows()
       }
-      if (!audit.pathModel || !audit.tramModel) {
+      if (!audit.pathModel || !audit.tramModel || !audit.gaps) {
         let seed
         if (audit.at) {
           try {
@@ -96,6 +98,7 @@ export function refreshToei(core, route, precision) {
             // A damaged local archive must not block live ingestion.
           }
         }
+        audit.gaps ??= seed?.gaps ?? newGaps()
         audit.pathModel ??= seed?.pathModel ?? newPaths()
         audit.tramModel ??= seed?.tramModel ?? newTram()
       }
@@ -114,13 +117,18 @@ export function refreshToei(core, route, precision) {
       if (audit.at > current.at) return
       const path = 'local/toei-' + Math.floor(now / 60) + '-' + receivedMs + '.json.gz'
 
-      const { trips, midnight } = build(now * 1000, current, core, audit)
+      const { trips, midnight, base } = build(now * 1000, current, core, audit)
       for (const t of trips) {
         const row = current.trips[t.day + '/' + t.id.replace('⁻', '')]
         if (t.pathTrial?.active) row.pathOffsets = t.offsets
         if (t.tramTimes) row.tramTimes = t.tramTimes
       }
-      if (audit.at === current.at) return
+      if (audit.at === current.at) {
+        if (audit.gaps.version === current.version) current.projections = audit.projections
+        return
+      }
+      current.gapIssuedMs = Date.now()
+      current.projections = audit.projections = updateGaps(audit.gaps, current, base, midnight, route, core)
       if (precision) {
         const locked = {
           ...Object.fromEntries(precision.history.slice(-500).map((f) => [f.id, f])),
@@ -129,7 +137,7 @@ export function refreshToei(core, route, precision) {
         observeStopWindows(audit.windows, current, trips, locked, core)
       }
       scoreToei(audit, trips, current, midnight, core, now, route)
-      current.stats = reportToei(audit)
+      current.stats = { ...reportToei(audit), gaps: gapStats(audit.gaps) }
       current.legs = audit.legs
       current.transferProfile = audit.transferProfile
       current.bias = Object.fromEntries(
@@ -167,7 +175,7 @@ export async function tokyoData(when, core, replay = false) {
     core,
     live ? { ...audit, pathModel: null, tramModel: null } : current,
   )
-  const stats = live ? reportToei(audit) : current?.stats
+  const stats = live ? { ...reportToei(audit), gaps: gapStats(audit.gaps) } : current?.stats
   return {
     tokyo: true,
     trains: trips,

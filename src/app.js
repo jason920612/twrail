@@ -80,6 +80,7 @@ let original,
   data,
   core,
   trips = [],
+  carriedTrams = [],
   list = [],
   selected = '',
   tab = 0,
@@ -464,6 +465,7 @@ async function load() {
     if (!res.ok) throw Error(d.issue)
     data = d
     trips = buildTrips(data, jp, net, route, core)
+    carriedTrams = tokyo ? trips.filter((t) => t.tramCarry) : []
     route.notices = noticeIndex(d.notices?.items, net, route, trips)
     view.notices(route.notices)
     now = localTime(at, jp)
@@ -969,7 +971,9 @@ function detail() {
     (t.toei && !w
       ? t.realtime
         ? '都營 GTFS 動態'
-        : '都營班表推估'
+        : t.tramCarry
+          ? '都電回報中斷 · 沿用近期延誤'
+          : '都營班表推估'
       : t.hsr && !w
         ? '台灣高鐵 · 班表推估'
         : t.metro && !w
@@ -1481,6 +1485,15 @@ function timeline() {
     btn('home', ico(LocateFixed, 17))
 }
 function refresh(fraction = 0) {
+  // Enforce expiry even between refreshes or when the browser loses its connection.
+  if (!w && tokyo && carriedTrams.length) {
+    carriedTrams = carriedTrams.filter((t) => {
+      if (at <= (t.tramCarry.at + 180) * 1000) return true
+      delete t.tramCarry
+      buildTrips({ ...data, trains: [t] }, jp, net, route, core)
+      return false
+    })
+  }
   view.lighting((now / 3600) % 24, w?.flags.weather)
   list = w
     ? positions(w, route, core, fraction)
@@ -2105,6 +2118,7 @@ function riskCard() {
 function tokyoCard() {
   if (!tokyo || w || !data.toeiStats) return ''
   const s = data.toeiStats
+  const gaps = s.gaps
   const transitions = s.stopWindows
   const spans = s.spans
   const tram = s.tram
@@ -2117,6 +2131,20 @@ function tokyoCard() {
       group('已核對 / 等待後續回報', s.n + ' / ' + s.pending) +
       group('已學習站點與路線', s.groups + ' 組') +
       (s.n ? group('原始 / 校正後平均偏差', s.baseline + ' / ' + s.mae + ' 秒') : '') +
+      (gaps
+        ? '<h3>都電 · 短暫中斷</h3>' +
+          group('沿用近期延誤', trips.filter((t) => t.tramCarry).length + ' 班') +
+          group('中斷後重新配對', gaps.n + ' 筆') +
+          group('平均區間外偏差', gaps.base.mean + ' → ' + gaps.selected.mean + ' 秒') +
+          group('相距 15 秒內', gaps.base.within + ' → ' + gaps.selected.within + ' 筆') +
+          (gaps.ahead
+            ? group(
+                '提前至少 30 秒 · ' + gaps.ahead.n + ' 筆',
+                gaps.ahead.base.mean + ' → ' + gaps.ahead.selected.mean + ' 秒',
+              )
+            : '') +
+          '<p>依恢復回報的時間，對照班表與延誤推算各自的停站區間。模型可延長上一站停留時間，最多沿用 3 分鐘。包含歷史回放，不能確認到站秒數。</p>'
+        : '') +
       (transitions
         ? '<h3>都營 · 車輛站序切換</h3>' +
           group('鎖定預測 / 平均回報間隔', transitions.n + ' 筆 / ' + transitions.width + ' 秒') +
@@ -2136,7 +2164,13 @@ function tokyoCard() {
           (transitions.inputs ?? [])
             .map((x) =>
               group(
-                x.key === 'schedule' ? '僅班表' : x.key === 'dynamic' ? '有動態資料' : '舊版未標記',
+                x.key === 'schedule'
+                  ? '僅班表'
+                  : x.key === 'dynamic'
+                    ? '有動態資料'
+                    : x.key === 'carry'
+                      ? '沿用近期延誤'
+                      : '舊版未標記',
                 x.early + ' / ' + x.late + ' / ' + x.n,
               ),
             )

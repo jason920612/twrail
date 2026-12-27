@@ -160,6 +160,13 @@ export function motionTimes(t, route, core) {
       values[i][1 + (index % 2)] = Math.round(b.value) + offsets[i]
       index++
     }
+  if (t.tramCarry) {
+    const { seq, carry, shift } = t.tramCarry
+    for (const [i, c] of t.calls.entries()) {
+      values[i][1] += c[3] <= seq ? carry : shift
+      values[i][2] += c[3] < seq ? carry : shift
+    }
+  }
   if (t.passing) alignPass(t, values, offsets, route, core)
   return values
 }

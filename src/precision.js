@@ -57,7 +57,7 @@ export function lockPredictions(audit, trips, issued, midnight, day) {
       if (!id || audit.seen[id] || audit.pending[id]) continue
       const group = biasGroup(t, station)
       audit.pending[id] = { issued, expected, group, correction: t.adjustments?.[sequence ?? station] || 0 }
-      if (t.toei) audit.pending[id].toeiInput = t.realtime ? 'dynamic' : 'schedule'
+      if (t.toei) audit.pending[id].toeiInput = t.realtime ? 'dynamic' : t.tramCarry ? 'carry' : 'schedule'
     }
   }
 }
