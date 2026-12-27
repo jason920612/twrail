@@ -1,3 +1,5 @@
+import { fleet, referenceType } from './fleet.js'
+import { showroom } from './showroom.js'
 import { noticeIndex } from './notices.js'
 import { predictionKey } from './precision.js'
 import { rideTarget, watchRide } from './ride-check.js'
@@ -8,7 +10,9 @@ import { market, account } from './operator.js'
 import { useGrowth } from './quantized.js'
 import { useTraffic } from './tra-traffic.js'
 import { cockpit, clearCab, setLever } from './cab.js'
-import { inRegion, corridors } from './japan.js'
+import { atlasIndex, atlasTrips, atlasPlan } from './atlas.js'
+import { fresh } from './model.js'
+import { inRegion, corridors, jrAreas } from './japan.js'
 import './style.css'
 import {
   createElement,
@@ -74,6 +78,12 @@ const tabs = [
   ['沙盒', Boxes],
   ['資料', Settings2],
 ]
+let focusPoint,
+  atlasNet,
+  atlas,
+  area = 'tw',
+  pref = 13
+const national = () => area === 'nation' && !w
 let original,
   net,
   route,
@@ -301,27 +311,30 @@ function showTrip() {
     '</div>' +
     btn('untrack', ico(X), 'plain')
 }
-const view = createMap((type, id) => {
-  if (pending && w) {
-    if (type === 'ground') {
-      if (pending.quick) {
-        pending.points = [id]
-        finishDraft()
-        return
+const view = createMap(
+  (type, id) => {
+    if (pending && w) {
+      if (type === 'ground') {
+        if (pending.quick) {
+          pending.points = [id]
+          finishDraft()
+          return
+        }
+        pending.points.push(id)
       }
-      pending.points.push(id)
+      if (type === 'station' && !pending.quick) pending.to = id
+      showDraft()
+      return
     }
-    if (type === 'station' && !pending.quick) pending.to = id
-    showDraft()
-    return
-  }
-  if (type === 'train') pick(id)
-  if (type === 'station') {
-    station = id
-    openTab(2)
-    clear()
-  }
-})
+    if (type === 'train') pick(id)
+    if (type === 'station') {
+      station = id
+      openTab(2)
+      clear()
+    }
+  },
+  () => core,
+)
 function cancelDraft() {
   pending = null
   view.preview([], [])
@@ -382,22 +395,41 @@ function setNet(n) {
   view.setNet(n)
 }
 function region(value) {
+  area = value
+  if (national() && !['最快抵達', '最少轉乘'].includes(sort)) sort = '最快抵達'
   tokyo = value === 'tokyo'
-  jp = tokyo || value === 'jp'
+  jp = tokyo || !!jrAreas[value] || value === 'nation'
   $('#region').value = value
-  station = from = tokyo ? 'JT301' : jp ? '0402' : '1000'
-  to = tokyo ? 'JT306' : jp ? '0416' : '3300'
+  station = from = tokyo
+    ? 'JT301'
+    : (jrAreas[value]?.[1] ?? (value === 'nation' ? atlas?.hub[pref] : '1000'))
+  to = tokyo
+    ? 'JT306'
+    : (jrAreas[value]?.[2] ?? (value === 'nation' ? atlas?.hub[pref === 27 ? 13 : 27] : '3300'))
   line = ''
   filter = query = planHTML = ''
   if (!net.stops[from]) from = Object.keys(net.stops).find(belongs)
   if (!net.stops[to]) to = from
   view.fly(net.stops[from].p, 11.9)
+  focusPoint = net.stops[from].p
 }
 const belongs = (s) => inRegion(s, jp, tokyo)
 const name = (s) => esc(net.stops[s]?.name || s)
 const platformName = (s) => (net.stops[s]?.code ? esc(net.stops[s].code) + ' ' : '') + name(s)
-const lines = () => Object.keys(net.lines).filter((l) => belongs(net.lines[l][0]))
+const lines = () =>
+  national() ? atlas.areas[pref] : Object.keys(net.lines).filter((l) => belongs(net.lines[l][0]))
 function choose(k, v) {
+  if (national()) {
+    const p = net.stops[v].pref
+    return row(
+      select(k + 'Pref', Object.entries(net.prefs), String(p)),
+      select(
+        k,
+        atlas.stations[p].map((id) => [id, net.stops[id].name + ' · ' + id.slice(2)]),
+        v,
+      ),
+    )
+  }
   return select(
     k,
     Object.keys(net.stops)
@@ -416,19 +448,21 @@ const delay = (t) => (t.delay > 0 ? '<small class="warn">晚 ' + t.delay + ' 分
 const source = () =>
   w
     ? '沙盒模擬'
-    : !live
-      ? '歷史 / 推演'
-      : tokyo
-        ? data?.snap?.at
-          ? '都營動態與班表'
-          : '都營班表推估'
-        : data?.snap?.rows
-          ? jp
-            ? 'JR 區間推估'
-            : 'TDX 校正'
-          : data?.snap?.prior
-            ? '模型推估'
-            : '班表推估'
+    : national()
+      ? '全國路網 · 模擬'
+      : !live
+        ? '歷史 / 推演'
+        : tokyo
+          ? data?.snap?.at
+            ? '都營動態與班表'
+            : '都營班表推估'
+          : data?.snap?.rows
+            ? jp
+              ? 'JR 區間推估'
+              : 'TDX 校正'
+            : data?.snap?.prior
+              ? '模型推估'
+              : '班表推估'
 function clear() {
   clearCab()
   selected = follow = ''
@@ -449,7 +483,21 @@ function pick(id, fly = true) {
   detail()
   radarList()
 }
+function demo() {
+  clear()
+  carriedTrams = []
+  now = localTime(at, true)
+  trips = atlasTrips(net, atlas, pref, now, line)
+  data = { model: fresh(), when: at }
+  ready = true
+  refresh()
+}
 async function load() {
+  if (national()) {
+    demo()
+    render()
+    return
+  }
   const key = ++request
   loadingFrame = key
   try {
@@ -516,6 +564,7 @@ function title() {
     '</span>' +
     btn('collapse', ico(PanelLeftClose, 16), 'plain') +
     '</div>'
+  $('#switch button:first-child').textContent = area === 'nation' ? '路網展示' : '即時世界'
   $('#switch button:first-child').className = w ? '' : 'active'
   $('#switch button:last-child').className = w ? 'active' : ''
   document.body.classList.toggle('sandbox', !!w)
@@ -538,8 +587,45 @@ function render() {
     el.innerHTML = empty('正在同步鐵路資料…')
     return
   }
+  if (national() && (tab === 4 || tab === 6)) {
+    el.innerHTML = card(
+      '<h3>日本全國 · 國土數值情報</h3>' +
+        stats(stat('都道府縣', 47), stat('站群', Object.keys(net.stops).length)) +
+        group('站間區段', Object.keys(net.edges).length) +
+        group('目前地區', esc(net.prefs[pref])) +
+        group('區內站群', atlas.stations[pref].length) +
+        '<p>依國土交通省 N02-25 軌道和車站資料模擬。都道府縣依 Data of Japan 邊界估算。列車由 Codelang 產生行駛時間，不代表實際營運、停靠或票價。模擬資料不參與實測評分。</p>' +
+        '<p>查看有列車回報的路網</p>' +
+        liveLinks(),
+    )
+    return
+  }
+  if (national() && tab === 1) {
+    el.innerHTML =
+      field('出發地區與車站', choose('from', from)) +
+      field('目的地區與車站', choose('to', to)) +
+      row(btn('swap', '交換起訖'), select('sort', ['最快抵達', '最少轉乘'], sort)) +
+      field(
+        '換線預留時間',
+        select(
+          'walk',
+          [
+            [120, '2 分鐘'],
+            [300, '5 分鐘'],
+            [600, '10 分鐘'],
+          ],
+          walk,
+        ),
+      ) +
+      btn('plan', ico(Search) + '搜尋路網路徑', 'full primary') +
+      '<p>依鐵路連接推算，含逐站停車和換線時間，不含等車。非實際班表，請向營運公司確認。</p><div id="plans">' +
+      planHTML +
+      '</div>'
+    return
+  }
   if (!tab) {
     el.innerHTML =
+      (national() ? prefPanel() : '') +
       '<input id="query" placeholder="搜尋車次、車站、車種" value="' +
       esc(query) +
       '">' +
@@ -589,6 +675,16 @@ function render() {
       }
     el.innerHTML =
       choose('station', station) +
+      (national()
+        ? group(
+            '沿線',
+            atlas.adj[station]
+              .map((e) => e.family)
+              .filter((x, i, a) => a.indexOf(x) === i)
+              .map(esc)
+              .join('、'),
+          )
+        : '') +
       row(btn('locate', ico(MapPin) + '定位'), btn('start', '由此出發')) +
       group('到站 / 開車', name(station)) +
       (board
@@ -618,12 +714,13 @@ function render() {
               '</p>',
           ),
         )
-        .join('') || empty('今日已無已知班次'))
+        .join('') || empty(national() ? '本站尚無模擬班次' : '今日已無已知班次'))
   }
   if (tab === 3) {
     const path = net.lines[line || lines()[0]] || []
     el.innerHTML =
       noticeCard() +
+      (national() ? prefPanel() : '') +
       select('line', lines(), line) +
       group('沿線車站', path.length + ' 站') +
       path
@@ -670,7 +767,7 @@ function render() {
           (w
             ? '<p>依車種與站間區段學習行駛秒數。候選估計在下一次觀測誤差較低時才採用。</p>'
             : jp
-              ? '<p>即時模式的上方統計合併台日觀測。以下只列關西的站間觀測間隔。</p>'
+              ? '<p>即時模式的上方統計合併台日觀測。以下只列 JR 西日本的站間觀測間隔。</p>'
               : '<p>即時模式的上方統計合併台日觀測。下方台鐵秒數是兩批回報的間隔，不用來推算行車時間。缺少有效動態時依班表與可用誤點推估。</p>'),
       ) +
       card(
@@ -714,7 +811,7 @@ function render() {
           (tokyo
             ? '東京都交通局 · 6 線'
             : jp
-              ? 'JR 西日本 · 關西 ' + Object.keys(corridors).length + ' 線'
+              ? 'JR 西日本 · ' + Object.keys(corridors).length + ' 線'
               : '台灣鐵路 · 高鐵與北捷') +
           '</h3>' +
           group('班次資料', trips.length + ' 筆') +
@@ -816,7 +913,7 @@ function alertButton() {
 function radarList() {
   const el = $('#radarList')
   if (!el) return
-  const center = view.map.getCenter().toArray()
+  const center = focusPoint || view.map.getCenter().toArray()
   const items = list.filter(matches).sort((a, b) => distance(a.p, center) - distance(b.p, center))
   const inactive =
     !w &&
@@ -828,6 +925,7 @@ function radarList() {
     data?.intervalScore?.latest?.unconfirmed?.find((x) => x.id === query.trim())
   el.innerHTML =
     alertButton() +
+    (national() && query.trim() ? atlasSearch(query) : '') +
     (inactive
       ? card(
           '<h3>' +
@@ -901,7 +999,90 @@ function boardingNote(leg) {
         duration(link.reserve) +
         '</small>'
 }
+function atlasSearch(q) {
+  const norm = (s) =>
+    s
+      .normalize('NFKC')
+      .replace(
+        /[廣島國驛櫻澤濱縣關龍區兒鐵臺]/g,
+        (c) => '広島国駅桜沢浜県関竜区児鉄台'['廣島國驛櫻澤濱縣關龍區兒鐵臺'.indexOf(c)],
+      )
+      .replace(/駅$/, '')
+  const term = norm(q.trim())
+  if (!term) return ''
+  const matches = Object.keys(net.stops).filter((id) => norm(net.stops[id].name).includes(term))
+  matches.sort(
+    (a, b) =>
+      Number(norm(net.stops[b].name) === term) - Number(norm(net.stops[a].name) === term) ||
+      atlas.adj[b].length - atlas.adj[a].length,
+  )
+  return matches.length
+    ? group('全國站名', matches.length + ' 站群') +
+        matches
+          .slice(0, 8)
+          .map((id) =>
+            btn(
+              'atlasStation',
+              name(id) + '<small>' + esc(net.prefs[net.stops[id].pref]) + ' · ' + id.slice(2) + '</small>',
+              'full between',
+              id,
+            ),
+          )
+          .join('')
+    : ''
+}
+function liveLinks() {
+  return Object.entries({ ...jrAreas, tokyo: ['日本東京'] })
+    .map(([k, [label]]) => btn('jrArea', label.slice(2), '', k))
+    .join(' ')
+}
+function prefPanel() {
+  return (
+    field('都道府縣 · 47 地區', select('pref', Object.entries(net.prefs), String(pref))) +
+    '<p>' +
+    esc(net.prefs[pref]) +
+    ' · ' +
+    atlas.stations[pref].length +
+    ' 站群 · 展示車次，非實際班表</p>' +
+    '<details><summary>切換至列車回報</summary>' +
+    liveLinks() +
+    '</details>'
+  )
+}
 function plan() {
+  if (national()) {
+    options = []
+    const path = atlasPlan(atlas, from, to, walk, sort === '最少轉乘')
+    planHTML = !path
+      ? empty(from === to ? '請選擇不同車站' : '沒有連通的鐵路路徑，未納入渡輪與站外步行。')
+      : card(
+          stats(
+            stat('模擬時間', duration(path.seconds)),
+            stat('軌道路程', (path.metres / 1000).toFixed(1) + ' km'),
+          ) +
+            group('換線', path.legs.length - 1 + ' 次') +
+            path.legs
+              .map(
+                ({ family, ids }) =>
+                  '<h3>' +
+                  esc(family) +
+                  '</h3>' +
+                  row(
+                    btn('station', name(ids[0]), '', ids[0]),
+                    btn('station', name(ids.at(-1)), '', ids.at(-1)),
+                  ) +
+                  '<details><summary>沿線 ' +
+                  ids.length +
+                  ' 站</summary><p>' +
+                  ids.map(name).join(' → ') +
+                  '</p></details>',
+              )
+              .join(''),
+        )
+    $('#plans').innerHTML = planHTML
+    view.journey(path?.steps.map((e) => net.edges[e.key]) ?? [])
+    return
+  }
   const results = plans(trips, from, to, now, route, core, walk, sort === '穩健轉乘')
   if (sort === '最少轉乘') results.sort((a, b) => a.legs.length - b.legs.length)
   if (sort === '最低估價') results.sort((a, b) => a.price - b.price)
@@ -1002,6 +1183,7 @@ function detail() {
     noticeLabel(route.notices?.forTrain(t).all) +
     row(
       btn('follow', '追蹤', '', 'follow'),
+      btn('follow', '賞景', 'primary', 'right'),
       btn('follow', '車頭', '', 'cab'),
       btn('follow', '車窗', '', 'window'),
       btn('follow', '自由', '', ''),
@@ -1131,6 +1313,11 @@ function detail() {
       ? ' · 前車 ' + esc(t.constraint.leader) + ' 影響約 ' + Math.ceil(t.constraint.seconds / 60) + ' 分'
       : '') +
     '</p>' +
+    btn(
+      'modelView',
+      referenceType(t) ? '查看代表車型 · ' + fleet[referenceType(t)].label : '示意編組 · 查看車模圖鑑',
+      'full',
+    ) +
     (live && !w && rideTarget(v, data.precision, net.stops, Date.now())
       ? btn('rideCheck', '車上定位核對下一站', 'full')
       : '') +
@@ -1511,7 +1698,13 @@ function create() {
       field(
         '世界名稱',
         '<input id="worldName" maxlength="32" value="' +
-          (tokyo ? '都營東京' : jp ? '京都線' : '環島鐵路') +
+          (tokyo
+            ? '都營東京'
+            : national()
+              ? net.prefs[pref]
+              : jp
+                ? jrAreas[area]?.[0] || '日本鐵路'
+                : '環島鐵路') +
           ' ' +
           (saves.length + 1) +
           '">',
@@ -1531,7 +1724,8 @@ function enter(world) {
   now = w.now
   trips = w.trips
   setNet(w.net)
-  region(w.tokyo ? 'tokyo' : jp ? 'jp' : 'tw')
+  pref = w.pref || 13
+  region(w.area ?? (w.tokyo ? 'tokyo' : jp ? 'jp' : 'tw'))
   if (w.tokyo) route.toeiFares = w.fares
   station = from
   refresh()
@@ -1567,7 +1761,8 @@ function timeline() {
   $('#tools').innerHTML =
     [
       ['2d', '2D'],
-      ['3d', '3D'],
+      ['3d', '3D 實景'],
+      ['street', '街圖'],
       ['rail', '路網'],
     ]
       .map(([id, s]) => btn('mode', s, mode === id ? 'on' : '', id))
@@ -1647,14 +1842,38 @@ function seek(sec) {
   load()
 }
 async function back(resetRegion = false) {
-  ++request
+  const ticket = ++request
+  loadingFrame = 0
+  const target = $('#region').value
+  if (target === 'nation' && !atlasNet) {
+    loadingFrame = ticket
+    ready = false
+    $('#panel').innerHTML = empty('載入日本全國鐵路圖資…')
+    try {
+      const res = await fetch('/japan.json')
+      if (!res.ok) throw Error('atlas')
+      const n = await res.json()
+      if (ticket !== request) return
+      atlas = atlasIndex(n, core)
+      atlasNet = n
+      loadingFrame = 0
+    } catch {
+      if (ticket !== request) return
+      loadingFrame = 0
+      $('#region').value = area
+      ready = true
+      render()
+      toast('全國圖資下載失敗，請重試')
+      return
+    }
+  }
   w = null
   clear()
   cancelDraft()
   live = true
   at = Date.now()
   rate = 1
-  setNet(original)
+  setNet(target === 'nation' ? atlasNet : original)
   if (resetRegion) region($('#region').value)
   ready = false
   data = null
@@ -1675,11 +1894,26 @@ document.addEventListener('click', async (e) => {
     if (document.body.classList.contains('onboard')) clear()
     openTab(+id)
   }
+  if (act === 'atlasStation' && national()) {
+    pref = net.stops[id].pref
+    line = query = filter = ''
+    demo()
+    station = id
+    view.fly(net.stops[id].p, 14)
+    openTab(2)
+    return
+  }
+  if (act === 'jrArea') {
+    $('#region').value = id
+    await back(true)
+    return
+  }
   if (act === 'retry') load()
   if (act === 'collapse') document.body.classList.add('collapsed')
   if (act === 'live') back(!!w)
   if (act === 'sandbox') w ? openTab(5) : create()
   if (act === 'mode') {
+    clearCab()
     mode = id
     view.stop()
     follow = ''
@@ -1691,11 +1925,13 @@ document.addEventListener('click', async (e) => {
   if (act === 'home') view.fly(net.stops[from].p, 11.9)
   if (act === 'pick') pick(id)
   if (act === 'close') clear()
+  if (act === 'distance') button.textContent = view.scenicDistance() ? '遠景' : '近景'
   if (act === 'follow') {
     follow = id
     if (id === 'cab' && w && rate > 1) rate = 1
-    mode = '3d'
+    if (id) mode = '3d'
     timeline()
+    if (id) view.map.stop()
     view.show(list, selected, id)
   }
   if (act === 'station') {
@@ -1710,6 +1946,43 @@ document.addEventListener('click', async (e) => {
   if (act === 'start') {
     from = station
     openTab(1)
+  }
+  if (act === 'modelView') {
+    const t = list.find((v) => v.t.id === selected)?.t
+    if (!t) return
+    const key = referenceType(t)
+    modal(
+      '<h2>車模圖鑑</h2>' +
+        select(
+          'stockSelect',
+          Object.entries(fleet).map(([id, s]) => [id, s.label]),
+          key ?? 'thsr',
+        ) +
+        '<canvas id="coach" aria-label="拖曳旋轉列車模型"></canvas>' +
+        '<div class="row"><button data-shot="front">車頭特寫</button><button data-shot="side">側面全景</button></div>' +
+        (w || national()
+          ? row(btn('useModel', '套用至此列車', 'primary'), btn('resetModel', '還原外觀'))
+          : '') +
+        '<p>拖曳旋轉，滾輪縮放。' +
+        (key ? '本班以 ' + fleet[key].label + ' 作為外觀參考。' : '本班使用通用示意車模。') +
+        '依照片建模，實際配車與編組以營運單位為準。</p>',
+    )
+    if (w || national()) {
+      const modelKey = t.id
+      for (const action of ['useModel', 'resetModel'])
+        $('#modal [data-act="' + action + '"]').onclick = () => {
+          const train = trips.find((x) => x.id === modelKey)
+          if (train) {
+            if (action === 'useModel') train.modelKey = $('#stockSelect').value
+            else delete train.modelKey
+          }
+          $('dialog').close()
+          refresh()
+          detail()
+        }
+    }
+    const close = showroom($('#coach'), $('#stockSelect'))
+    $('dialog').addEventListener('close', close, { once: true })
   }
   if (act === 'plan') plan()
   if (act === 'fastest') {
@@ -1736,6 +2009,7 @@ document.addEventListener('click', async (e) => {
     ])
   }
   if (act === 'swap') {
+    if (national()) stopJourney()
     ;[from, to] = [to, from]
     planHTML = ''
     render()
@@ -1797,6 +2071,8 @@ document.addEventListener('click', async (e) => {
       w?.model || data.model,
     )
     $('dialog').close()
+    next.area = area
+    next.pref = pref
     next.tokyo = tokyo
     if (tokyo) next.fares = route.toeiFares
     enter(next)
@@ -1996,7 +2272,34 @@ document.addEventListener('input', (e) => {
 })
 document.addEventListener('change', (e) => {
   const { value: v, id, dataset } = e.target
-  if (id === 'region') back(true)
+  if (id === 'region') {
+    back(true)
+    return
+  }
+  if (national() && id === 'pref') {
+    pref = +v
+    stopJourney()
+    region('nation')
+    demo()
+    render()
+    return
+  }
+  if (national() && ['fromPref', 'toPref', 'stationPref'].includes(id)) {
+    const hub = atlas.hub[v]
+    if (id === 'fromPref') from = hub
+    if (id === 'toPref') to = hub
+    if (id === 'stationPref') {
+      station = hub
+      pref = +v
+      line = ''
+      demo()
+    }
+    stopJourney()
+    planHTML = ''
+    view.fly(net.stops[hub].p, 11)
+    render()
+    return
+  }
   if (id === 'speed') {
     const leavingLive = live
     rate = +v
@@ -2018,7 +2321,10 @@ document.addEventListener('change', (e) => {
   }
   if (id === 'line') {
     line = v === '所有路線' ? '' : v
-    if (line) view.fly(net.stops[net.lines[line][0]].p, 10)
+    if (national()) {
+      demo()
+      if (line) view.fitPaths([net.lines[line].map((id) => net.stops[id].p)])
+    } else if (line) view.fly(net.stops[net.lines[line][0]].p, 10)
     render()
   }
   if (id === 'filter') {
@@ -2051,6 +2357,7 @@ async function init() {
   await load()
   timeline()
   view.map.on('moveend', () => {
+    focusPoint = null
     if (!follow) radarList()
   })
   let last = performance.now(),
@@ -2073,6 +2380,7 @@ async function init() {
       now = localTime(at, jp)
       if (old > 86000 && now < 100) load()
       else if (
+        !national() &&
         !live &&
         rate &&
         !loadingFrame &&
@@ -2085,6 +2393,10 @@ async function init() {
     $('#simclock').textContent = hh(now)
     if ($('#seek') && !$('#seek').matches(':active')) $('#seek').value = Math.floor(now)
     refresh(w ? carry : 0)
+    if (national() && rate && trips.some((t) => now > t.calls.at(-1)[2])) {
+      const resumed = atlasTrips(net, atlas, pref, now, line)
+      trips = trips.map((t, i) => (now > t.calls.at(-1)[2] ? { ...resumed[i], modelKey: t.modelKey } : t))
+    }
     if (t - lastClock > 6000) {
       if (tab === 1 && planHTML && options.some(staleBoarding)) plan()
       showTrip()
@@ -2093,7 +2405,7 @@ async function init() {
     }
   }, 125)
   setInterval(() => {
-    if (live && !w) load()
+    if (live && !w && !national() && !loadingFrame) load()
   }, 31000)
 }
 init().catch((e) => {
@@ -2111,7 +2423,7 @@ function replayCard() {
       '</h3>' +
       group('回放時間', stamp(r.when)) +
       group(
-        tokyo ? '都營來源時間' : jp ? '關西來源時間' : '台鐵來源時間',
+        tokyo ? '都營來源時間' : jp ? 'JR 西日本來源時間' : '台鐵來源時間',
         r.source ? stamp(r.source) : '無有效快照',
       ) +
       (r.received ? group('本機收件', stamp(r.received)) : '') +
@@ -2376,7 +2688,7 @@ function jrCard() {
   const metric = (x) => x.mae + ' 秒 · ' + ((100 * x.hits) / c.n).toFixed(1) + '%'
   const clock = c
     ? card(
-        '<h3>關西 · 位置切換時間</h3>' +
+        '<h3>JR 西日本 · 位置切換時間</h3>' +
           group('已比對 / 採用新方法', c.n + ' / ' + c.applied + ' 筆') +
           group('預測提前時間中位數', c.lead + ' 秒') +
           '<small>平均絕對差 · 相差 15 秒內比例</small>' +
@@ -2442,7 +2754,7 @@ function jrCard() {
   return (
     (station?.paths
       ? card(
-          '<h3>關西 · 在站推估下一站</h3>' +
+          '<h3>JR 西日本 · 在站推估下一站</h3>' +
             group('已累積至少 3 筆的區間', station.paths + ' 組') +
             (station.all
               ? compareStation('全部配對', station.all) +
@@ -2454,7 +2766,7 @@ function jrCard() {
       : '') +
     clock +
     card(
-      '<h3>關西 · 進站區間驗證</h3>' +
+      '<h3>JR 西日本 · 進站區間驗證</h3>' +
         group('已配對 / 待核對', s.n + ' / ' + s.pending + ' 筆') +
         group('累計未能配對', s.unmatched + ' 筆') +
         (s.seeded ? group('初始化用歷史配對', s.seeded + ' 筆') : '') +

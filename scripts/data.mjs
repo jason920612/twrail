@@ -29,7 +29,7 @@ import {
   previousService,
 } from '../src/precision.js'
 import { buildTrips, geometry } from '../src/engine.js'
-import { jpId, corridors, combineReports } from '../src/japan.js'
+import { jpId, corridors, western, combineReports } from '../src/japan.js'
 import { claimDownload, tdxBudget } from '../src/tdx-budget.js'
 import { assess, record, predicted, allowed } from '../src/risk.js'
 import { fleetDecision, dailyBands, seedBands } from '../src/tra-drift.js'
@@ -236,10 +236,10 @@ async function japan() {
             line,
             rows: trains
               .map((t) => {
-                const [a, b] = t.pos.split('_').map(jpId)
+                const [a, b] = t.pos.split('_').map((code) => jpId(code, key))
                 const jrService = serviceClass(t)
                 return {
-                  id: t.no,
+                  id: western[key] ? 'W·' + t.no : t.no,
                   line,
                   station: b === '####' ? a : null,
                   stateSince: Date.parse(t.stopTime) || undefined,

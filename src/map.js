@@ -1,9 +1,9 @@
+import { aerial, terrainSource, sky, photoLayers, landscape, scenic } from './scenery.js'
 import { rollingStock } from './stock.js'
 import { services } from './metro.js'
 import maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import * as THREE from 'three'
-import { distance } from './engine.js'
 const tokyoColors = [null, '#ff7883', '#5eb9ff', '#b2d94e', '#ff75ae', '#f18bdc', '#6ae6a8']
 export const color = (t) =>
   t.toei
@@ -69,7 +69,7 @@ const base = [
     filter: ['in', 'class', 'city', 'town', 'suburb'],
   },
 ]
-export function createMap(click) {
+export function createMap(click, getCore) {
   const map = new maplibregl.Map({
     container: 'map',
     center: innerWidth <= 850 ? [121.512, 25.0] : [121.48, 25.045],
@@ -82,8 +82,11 @@ export function createMap(click) {
     canvasContextAttributes: { antialias: true },
     style: {
       version: 8,
+      sky,
       glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
       sources: {
+        ...aerial,
+        relief: terrainSource,
         base: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' },
         rails: { type: 'geojson', data: geo([]) },
         stops: { type: 'geojson', data: geo([]) },
@@ -93,7 +96,10 @@ export function createMap(click) {
         selected: { type: 'geojson', data: geo([]) },
       },
       layers: [
-        ...base,
+        ...base.slice(0, -2),
+        ...photoLayers,
+        { ...base.at(-2), layout: { visibility: 'none' } },
+        base.at(-1),
         {
           id: 'glow',
           type: 'line',
@@ -189,7 +195,7 @@ export function createMap(click) {
     },
   })
   map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: '' }))
-  const layer = trainsLayer()
+  const layer = trainsLayer(getCore)
   let net,
     ready = false,
     poses = [],
@@ -198,6 +204,32 @@ export function createMap(click) {
     lastLine = ''
   const markers = new Map()
   let notices = geo([])
+  let closeView = false,
+    camera,
+    style = '3d',
+    quiet = false
+  function appearance(next, hide) {
+    style = next
+    quiet = hide
+    if (!ready) return
+    const show = (id, on) => map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none')
+    for (const item of base.slice(1))
+      show(
+        item.id,
+        next !== 'rail' && !(item.id === 'buildings' && next === '3d') && !(hide && item.id === 'place'),
+      )
+    for (const id of Object.keys(aerial)) show(id, next === '3d')
+    for (const id of ['station', 'names', 'chosen', 'track', 'glow', 'journey']) show(id, !hide)
+    for (const id of ['glow', 'track', 'chosen'])
+      map.setPaintProperty(
+        id,
+        'line-opacity',
+        next === '3d' ? ['interpolate', ['linear'], ['zoom'], 13, 0.85, 16, 0.12, 18, 0] : 1,
+      )
+    if (hide !== !!map.getTerrain()) map.setTerrain(hide ? { source: 'relief', exaggeration: 1 } : null)
+    layer.photo = next === '3d'
+    layer.flat = next === '2d' || next === 'rail'
+  }
   function update() {
     if (!ready || !net) return
     map.getSource('notices').setData(notices)
@@ -220,10 +252,25 @@ export function createMap(click) {
       .getSource('stops')
       .setData(geo(Object.entries(net.stops).map(([id, { p, name }]) => feature('Point', p, { id, name }))))
     layer.net = net
+    // Compute each rail's bounds once, including long cross-prefecture tracks.
+    layer.tracks = Object.entries(net.edges).map(([edge, path]) => {
+      let west = 180,
+        east = -180,
+        south = 90,
+        north = -90
+      for (const [lon, lat] of path) {
+        west = Math.min(lon, west)
+        east = Math.max(lon, east)
+        south = Math.min(lat, south)
+        north = Math.max(lat, north)
+      }
+      return { edge, path, west, east, south, north }
+    })
   }
-  map.on('load', () => {
+  map.once('style.load', () => {
     map.addLayer(layer)
     ready = true
+    appearance(style, quiet)
     update()
     draw()
   })
@@ -247,7 +294,8 @@ export function createMap(click) {
         Number(b.t.id === focus) - Number(a.t.id === focus) || Number(!!a.t.metro) - Number(!!b.t.metro),
     )) {
       const { t, p, bearing } = v
-      if ((z >= 16.5 && !layer.flat && t.id !== focus) || follow === 'cab' || follow === 'window') continue
+      if (quiet || (z >= 16.5 && !layer.flat && t.id !== focus) || follow === 'cab' || follow === 'window')
+        continue
       active.add(t.id)
       let marker = markers.get(t.id)
       if (!marker) {
@@ -286,7 +334,7 @@ export function createMap(click) {
   }
   map.on('moveend', draw)
   map.on('dragstart', () => {
-    follow = ''
+    if (!scenic(follow)) follow = ''
   })
   return {
     map,
@@ -330,6 +378,10 @@ export function createMap(click) {
         })
       }
     },
+    scenicDistance() {
+      closeView = !closeView
+      return closeView
+    },
     lighting(hour, rain) {
       layer.light = Math.max(0, Math.sin((Math.PI * (hour - 5.8)) / 12.7)) * (rain ? 0.55 : 1)
       layer.rain = rain
@@ -343,6 +395,12 @@ export function createMap(click) {
       focus = id
       const v = poses.find((v) => v.t.id === focus)
       if (mode !== undefined) follow = mode
+      const hide = !!v && scenic(follow)
+      if (hide !== quiet || (follow && style !== '3d')) appearance(follow ? '3d' : style, hide)
+      if (!hide) {
+        camera = undefined
+        closeView = false
+      }
       const line = v?.a + '-' + v?.b
       if (ready && lastLine !== line) {
         lastLine = line
@@ -351,7 +409,11 @@ export function createMap(click) {
       if (v && follow) {
         layer.flat = false
         const cab = follow === 'cab' || follow === 'window'
-        if (cab) {
+        if (hide) {
+          camera = landscape(v, follow, camera, performance.now(), getCore(), closeView)
+          const { center, pitch, bearing, zoom } = camera
+          map.jumpTo({ center, pitch, bearing, zoom })
+        } else if (cab) {
           const elevation =
             (net.structures?.[v.a + '-' + v.b] || net.structures?.[v.b + '-' + v.a]) === '高架' ? 7 : 0
           map.jumpTo(
@@ -376,10 +438,8 @@ export function createMap(click) {
       draw()
     },
     view(mode) {
-      for (const item of base.slice(1))
-        map.setLayoutProperty(item.id, 'visibility', mode === 'rail' ? 'none' : 'visible')
-      layer.flat = mode !== '3d'
-      map.easeTo({ pitch: mode === '3d' ? 55 : 0, bearing: 0 })
+      appearance(mode, false)
+      map.easeTo({ pitch: layer.flat ? 0 : 55, bearing: 0 })
     },
     fly(p, zoom = 13, pitch = 48) {
       follow = ''
@@ -387,11 +447,13 @@ export function createMap(click) {
       map.flyTo({ center: p, zoom, pitch, duration: 1000, offset: innerWidth > 800 ? [170, 0] : [0, -100] })
     },
     stop() {
+      if (quiet) appearance(style, false)
+      camera = undefined
       follow = ''
     },
   }
 }
-function trainsLayer() {
+function trainsLayer(getCore) {
   const scene = new THREE.Scene(),
     cam = new THREE.Camera()
   const drawCars = rollingStock(scene)
@@ -417,10 +479,12 @@ function trainsLayer() {
     },
     render(gl, args) {
       if (this.flat || map.getZoom() < 14 || !this.net) return
-      sun.intensity = 0.4 + 2.1 * (this.light ?? 1)
+      sun.intensity = this.photo ? 2.25 : 0.4 + 2.1 * (this.light ?? 1)
       sun.position.x = (this.light ?? 1) * 4 - 2
       const origin = maplibregl.MercatorCoordinate.fromLngLat(map.getCenter())
       const scale = origin.meterInMercatorCoordinateUnits()
+      const relief = !!map.getTerrain()
+      const height = (p) => (relief ? (map.queryTerrainElevation(p) ?? 0) : 0)
       const xy = (p) => {
         const q = maplibregl.MercatorCoordinate.fromLngLat(p)
         return [(q.x - origin.x) / scale, (origin.y - q.y) / scale]
@@ -433,61 +497,73 @@ function trainsLayer() {
             .scale(new THREE.Vector3(scale, -scale, scale)),
         )
       let n = 0
-      function box(x, y, z, l, w, h, angle, c) {
+      function box(x, y, z, l, w, h, angle, c, slope = 0) {
         if (n >= 28000) return
         dummy.position.set(x, y, z)
         dummy.scale.set(l, w, h)
-        dummy.rotation.z = angle
+        dummy.rotation.set(0, -slope, angle, 'ZYX')
         dummy.updateMatrix()
         mesh.setMatrixAt(n, dummy.matrix)
         mesh.setColorAt(n++, tint.set(c))
       }
       const radius = map.getZoom() < 16 ? 3500 : 1300
       const styles = this.net.structures || {}
-      for (const [edge, path] of Object.entries(this.net.edges)) {
-        const type = styles[edge],
-          z = type === '高架' ? 7 : 0
+      const center = map.getCenter().toArray()
+      const dx = radius / (110000 * Math.cos((center[1] * Math.PI) / 180)),
+        dy = radius / 110000
+      for (const { edge, path, west, east, south, north } of this.tracks) {
         if (
-          !edge.includes('X') &&
-          distance(path[0], map.getCenter().toArray()) > (edge.startsWith('H') ? 72000 : 35000)
+          west > center[0] + dx ||
+          east < center[0] - dx ||
+          south > center[1] + dy ||
+          north < center[1] - dy
         )
           continue
+        const type = styles[edge],
+          lift = type === '高架' ? 7 : 0
         for (let i = 1; i < path.length; i++) {
           const [x, y] = xy(path[i])
           if (Math.abs(x) > radius || Math.abs(y) > radius) continue
           const [u, v] = xy(path[i - 1]),
             l = Math.hypot(x - u, y - v),
             r = Math.atan2(y - v, x - u)
-          box((x + u) / 2, (y + v) / 2, z + 0.16, l + 0.25, 4, 0.32, r, 0x48505b)
+          const h1 = height(path[i - 1]),
+            h2 = height(path[i])
+          const z = lift + (relief ? 0.28 : 0) + (h1 + h2) / 2,
+            span = Math.hypot(l, h2 - h1),
+            slope = Math.atan2(h2 - h1, l)
+          box((x + u) / 2, (y + v) / 2, z + 0.16, span + 0.25, 4, 0.32, r, 0x48505b, slope)
           for (const off of [-0.65, 0.65])
             box(
               (x + u) / 2 - off * Math.sin(r),
               (y + v) / 2 + off * Math.cos(r),
               z + 0.4,
-              l,
+              span,
               0.14,
               0.18,
               r,
               0xb4c3cb,
+              slope,
             )
-          if (z) box(u, v, 3.5, 1.5, 3, 7, r, 0x8295a3)
+          if (lift) box(u, v, z - 3.5, 1.5, 3, 7, r, 0x8295a3)
           if (type === '隧道')
             for (const off of [-2.8, 2.8])
               box(
                 (x + u) / 2 - off * Math.sin(r),
                 (y + v) / 2 + off * Math.cos(r),
-                2.8,
-                l,
+                z + 2.8,
+                span,
                 0.6,
                 5.6,
                 r,
                 0x677285,
+                slope,
               )
-          if (i === 1 && l > 0)
+          if (!this.photo && i === 1 && l > 0)
             box(x - 6 * Math.sin(r), y + 6 * Math.cos(r), z + 0.65, 90, 6, 1.3, r, 0x98aaba)
         }
       }
-      drawCars(this.poses, xy, styles, this.light < 0.2)
+      drawCars(this.poses, xy, styles, !this.photo && this.light < 0.2, height, getCore())
       mesh.count = n
       mesh.instanceMatrix.needsUpdate = true
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true

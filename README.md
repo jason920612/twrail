@@ -1,10 +1,22 @@
 # TWRAIL
 
-[繁體中文](#啟動) · Taiwan, Kansai and Tokyo train radar, route planner and simulation sandbox
+[繁體中文](#啟動) · Taiwan and Japan train radar, route planner and simulation sandbox
 
 用 [Codelang](https://github.com/jason920612/codelang) 計算列車運動、區間學習、偏移風險、轉乘餘裕和模擬營運。瀏覽器以 MapLibre 和 Three.js 繪圖，Node.js 在本機取得資料、快取班表及管理校正。這是可執行的開發版，提供推估和情境模擬。實際搭乘請以營運公司公告為準。
 
-進入台灣、關西或東京沙盒，在「分析」查看分鐘資料盲測。列車發車時鎖定下一站預測，停車後顯示誤差、15 秒內比例和提前至少一分鐘的成績。[測試方法與限制](PREDICTION.md#沙盒分鐘資料盲測)
+進入台灣或日本沙盒，在「分析」查看分鐘資料盲測。列車發車時鎖定下一站預測，停車後顯示誤差、15 秒內比例和提前至少一分鐘的成績。[測試方法與限制](PREDICTION.md#沙盒分鐘資料盲測)
+
+## 全日本路網與實景賞車
+
+右上角選「日本全國」，再選 47 都道府縣之一。雷達可搜尋全國站名，乘車頁可選不同縣市的起訖站。全國展示與沙盒使用模擬列車。要查看有動態資料的班次，請切換到日本關西、岡山、廣島、山口、山陰或東京。全國展示不代表日本各公司的即時位置或完整班表。
+
+全國圖資依 [國土交通省 N02-25](https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2025.html) 加工。10,234 筆站點紀錄合併為 9,046 個站群，9,616 段軌道按業者與路線分支拆成 926 條連續路徑。都道府縣依 [Data of Japan](https://github.com/dataofjapan/land) 界線估算，邊界與離岸站點可能有誤。以 node scripts/japan-atlas.mjs 可重建 public/japan.json。只在開啟日本全國時載入。
+
+全國規劃以車站連接、路線和換線成本搜尋，按 Codelang 的 atlasRun 估算逐站時間。一般與新幹線分別以每秒 18、55 公尺加上起停餘裕模擬，途中停站 30 秒。沒有計入班距、運休日、部分停駛、跨站步行、同線折返限制或輪渡。各地區的展示車從附近站間出發，完成後重新展示，不加入實測與學習資料。可用「沙盒世界」複製當前車次，獨立駕駛及調度。
+
+3D 實景按視野載入[臺灣國土測繪中心 PHOTO2](https://maps.nlsc.gov.tw/S09SOA/pro/Wmts_ajax_spec.jsp)及[日本國土地理院全國最新写真](https://maps.gsi.go.jp/development/ichiran.html)。選列車後按「賞景」開啟 [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) 地形，切換左右側、遠近景。影像年份與清晰度依地點而異，地形無法準確表示橋隧高度。圖磚直接向各提供者載入，沒有影像時保留向量圖，可切換街圖與路網。
+
+列車詳情中的車模圖鑑可以旋轉、縮放及切換視角。沙盒與全國展示可指定某班車的外觀，不影響運行資料。Codelang 計算鏡頭轉向、縮放及各節車廂沿軌位置，Three.js 負責呈現。見[建模參考與限制](TRAIN-MODELS.md)。
 
 ## 啟動
 
@@ -77,9 +89,9 @@ npm start
 - [台鐵 ODS 每日班表](https://ods.railway.gov.tw/tra-ods-web/ods/download/dataResource/railway_schedule/JSON/list)、[站點](https://ods.railway.gov.tw/tra-ods-web/ods/download/dataResource/0518b833e8964d53bfea3f7691aea0ee) 和 [TDX 列車動態](https://data.gov.tw/dataset/161161)。收入台鐵主要幹線及部分支線。公開班表每日快取，TDX 用於校正延誤。其他城市軌道仍未完整涵蓋。
 - 台灣高鐵全線 12 站。使用 [TDX 高鐵每日班表](https://tdx.transportdata.tw/api-service/swagger/basic/268fc230-2e04-471b-a728-a726167c1cfc) 和 [高鐵標準車廂全票票價表](https://www.thsrc.com.tw/ArticleContent/743c51ac-124d-4b1a-a57b-1fd820848032)。快取以台灣日期為準，當日缺班表時最多自動請求一次，共用每日 48 次的預算。台鐵校正優先，快取前或無金鑰時可見高鐵路網，但沒有當日高鐵列車。高鐵位置依表定時間估算，不含臨時異動。票價為重建路網時讀取的標準對號座全票，混合路徑其他段仍屬試算。
 - [台北捷運進站回報](https://data.taipei/dataset/detail?id=6556e1e8-c908-42d5-b984-b3f7337b139b)及[出入口座標](https://data.taipei/dataset/detail?id=cfa4778c-62c1-497b-b704-756231de348b)，來源為台北捷運公司、台北市資料大平臺，依政府資料開放授權條款第 1 版使用。包含文湖、淡水信義、松山新店、中和新蘆及板南線。每 31 秒取一次進站資料，不消耗 TDX 額度。北捷暫編車次使用目的地及相鄰站序推估。台北車站、南港、松山、板橋與萬華附近可步行銜接台鐵。
-- [JR 西日本列車走行位置](https://www.train-guide.westjr.co.jp/) 涵蓋京都、神戶與山陽、北陸與琵琶湖、寶塚、大阪環狀、奈良、湖西、東西、學研都市、大和路、夢咲及嵯峨野共 12 條走廊的部分區間，共 228 站。每 61 秒分批讀取，獨立保留各來源更新時間。跨線同車次取最新位置，依方向、目的地和交會站推演後續路徑。首次區間回報由中點起算，連續回報同一區間時沿用推估進入時間。到達路網邊界後停止延伸。尚無日本全國時刻表，快速列車可能通過模型列出的站，模擬結果不保證可搭乘。公開倉庫不含即時列車回報，使用及再利用請先確認[來源條款](https://www.train-guide.westjr.co.jp/terms.html)。
+- [JR 西日本列車走行位置](https://www.train-guide.westjr.co.jp/) 涵蓋關西、岡山、廣島、山口及山陰等 29 段路線，共 579 個站點。各入口共用路網，依地區切換地圖中心與預設起訖站。岡山以西與山陰等新來源使用 W· 車次前綴。每 61 秒分批讀取，獨立保留各來源更新時間。跨線同車次取最新位置，依方向、目的地和交會站推演後續路徑。首次區間回報由中點起算，連續回報同一區間時沿用推估進入時間。到達路網邊界後停止延伸。尚無日本全國時刻表，快速列車可能通過模型列出的站，模擬結果不保證可搭乘。公開倉庫不含即時列車回報，使用及再利用請先確認[來源條款](https://www.train-guide.westjr.co.jp/terms.html)。
 - 日本路網由[國土交通省「国土数値情報（鉄道データ）」2025 年版](https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N02-2025.html)加工製作。將車站線段中心與站間軌道連接，共站合併為一個轉乘節點，未區分實際月台或上下行股道。手柄山平和公園站依 [OpenStreetMap 位置](https://mapcarta.com/ja/W1488882217)投影至既有山陽線。
-- 台灣路網以 [OpenFreeMap](https://openfreemap.org/) 的 OpenStreetMap 鐵路向量資料與站點近似連接。路網資料 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)，依 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) 提供。缺少連線時用直線補足。不能據此判定實際股道、列車編組、號誌或月台。3D 使用程序化車廂、建築及簡化鐵道，含長鼻高鐵、城際、區間、捷運及 JR 編組，不含實車精密模型或真實駕駛室。
+- 台灣路網以 [OpenFreeMap](https://openfreemap.org/) 的 OpenStreetMap 鐵路向量資料與站點近似連接。路網資料 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)，依 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) 提供。缺少連線時用直線補足。不能據此判定實際股道、列車編組、號誌或月台。3D 列車按實車照片製作代表車型，未配對時用通用編組。車體、鐵軌及駕駛室均為近似建模。
 - 沙盒採秒級簡化物理、區間占用、月台預約及乘客群組需求估計。調度優先分數與 AI 公司定時發車用於情境比較，未作正式聯鎖或營運最佳化驗證。
 
 ## 開發與重建

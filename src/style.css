@@ -986,3 +986,66 @@ details summary {
   margin: 6px 0;
   overflow-wrap: anywhere;
 }
+
+#detail .row:has([data-act='follow']) {
+  gap: 5px;
+}
+#detail [data-act='follow'] {
+  white-space: nowrap;
+  padding: 9px 2px;
+}
+.train b {
+  white-space: nowrap;
+}
+#map {
+  isolation: isolate;
+}
+dialog:has(#coach) {
+  width: min(800px, 94vw);
+}
+#coach {
+  display: block;
+  width: 100%;
+  height: clamp(225px, 43vh, 415px);
+  border-radius: 14px;
+  background: radial-gradient(ellipse at 50% 42%, #425d71, #162432 75%);
+  touch-action: none;
+  cursor: grab;
+}
+#coach:active {
+  cursor: grabbing;
+}
+.scenic #cab .overhead {
+  gap: 10px;
+  white-space: nowrap;
+}
+@media (max-width: 850px) {
+  #tools button {
+    padding: 6px 8px;
+  }
+  .scenic #cab .overhead {
+    gap: 5px;
+    flex-wrap: wrap;
+    padding: 7px 9px;
+  }
+  .scenic #cab .overhead b {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+button.primary:hover {
+  background: var(--accent);
+}
+.scenic #time {
+  bottom: 36px;
+}
+@media (max-width: 850px) {
+  .scenic .maplibregl-ctrl-bottom-right {
+    bottom: 70px;
+  }
+  .scenic #time,
+  .scenic #detail:not(:empty) ~ #time {
+    bottom: 76px;
+  }
+}

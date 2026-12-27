@@ -1,3 +1,4 @@
+import { scenic } from './scenery.js'
 import { maxSpeed } from './toei.js'
 import { speedLimit } from './sandbox.js'
 const el = (id) => document.getElementById(id)
@@ -13,10 +14,28 @@ export function setLever(c, v) {
   if (el('drive')) el('drive').value = c.power - c.brake
 }
 export function clearCab() {
-  document.body.classList.remove('onboard', 'window-view')
+  document.body.classList.remove('onboard', 'window-view', 'scenic')
   el('cab').replaceChildren()
 }
 export function cockpit(mode, w, v, core, net) {
+  if (scenic(mode) && v) {
+    const cab = el('cab')
+    if (!cab.firstChild || cab.dataset.key !== 'scenic') {
+      clearCab()
+      document.body.classList.add('onboard', 'scenic')
+      cab.dataset.key = 'scenic'
+      cab.innerHTML =
+        '<section class="overhead"><b id="scenic-route"></b><span id="scenic-speed"></span><button data-act="follow" data-id="left">左側</button><button data-act="follow" data-id="right">右側</button><button data-act="distance">近景</button><button data-act="follow" data-id="follow">結束賞景</button></section>'
+    }
+    set(
+      'scenic-route',
+      (v.t.simulation ? '模擬 · ' : '') + net.stops[v.a].name + ' → ' + net.stops[v.b].name,
+    )
+    set('scenic-speed', Math.round(v.speed * 3.6) + ' km/h')
+    for (const button of cab.querySelectorAll('button'))
+      button.classList.toggle('primary', button.dataset.id === mode)
+    return
+  }
   if ((mode !== 'cab' && mode !== 'window') || !v) {
     if (el('cab').firstChild) clearCab()
     return

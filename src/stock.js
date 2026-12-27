@@ -1,3 +1,5 @@
+import { coach } from './coach.js'
+import { referenceType, fleet } from './fleet.js'
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
@@ -12,7 +14,7 @@ const profiles = {
   jr: { pitch: 20, width: 2.94, roof: 4.25, paint: 0xceced1, line: 0x28537d, nose: 1.2 },
 }
 function type(t) {
-  if (t.hsr) return 'express'
+  if (t.hsr || t.kind === '模擬新幹線') return 'express'
   if (t.toei) return t.number >= 5 ? 'compact' : 'metro'
   if (t.metro) return t.line === '文湖線' ? 'compact' : 'metro'
   if (t.kind.includes('自強') || ['太魯閣', '普悠瑪', '特急'].includes(t.kind)) return 'intercity'
@@ -155,9 +157,13 @@ export function rollingStock(scene) {
   const batches = new Map(),
     obj = new T.Object3D()
   const material = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide })
-  function addCar(key, spec, cab, tail, night, x, y, z, angle) {
+  function addCar(key, variant, spec, cab, tail, night, x, y, z, angle, slope) {
     if (!batches.has(key)) {
-      const batch = new T.InstancedMesh(carGeometry(spec, cab, tail, night), material, 1024)
+      const batch = new T.InstancedMesh(
+        fleet[variant] ? coach(variant, cab, tail, night) : carGeometry(spec, cab, tail, night),
+        material,
+        1024,
+      )
       batch.frustumCulled = false
       batch.count = 0
       scene.add(batch)
@@ -166,35 +172,48 @@ export function rollingStock(scene) {
     const batch = batches.get(key)
     if (batch.count >= 1024) return
     obj.position.set(x, y, z)
-    obj.rotation.z = angle
+    obj.rotation.set(0, -slope, angle, 'ZYX')
     obj.updateMatrix()
     batch.setMatrixAt(batch.count++, obj.matrix)
   }
-  return (poses, xy, styles, night) => {
+  return (poses, xy, styles, night, height = () => 0, core) => {
     for (const batch of batches.values()) batch.count = 0
     for (const v of poses) {
       const { t, sample } = v,
-        variant = type(t),
-        spec = profiles[variant]
+        variant = referenceType(t) ?? type(t),
+        spec = fleet[variant] ?? profiles[variant]
       const z = (styles[v.a + '-' + v.b] || styles[v.b + '-' + v.a]) === '高架' ? 7 : 0
       const n = Math.min(20, t.cars || 8)
       for (let i = 0; i < n; i++) {
-        const [x, y] = xy(sample(-spec.pitch * i - 1.5)),
-          [u, w] = xy(sample(-spec.pitch * (i + 1) + 1.5))
-        const tail = i === n - 1,
+        const pitch = i === 0 || i === n - 1 ? (spec.cabPitch ?? spec.pitch) : spec.pitch
+        const offset =
+          core.consistOffset(
+            i,
+            Math.round((spec.cabPitch ?? spec.pitch) * 1000),
+            Math.round(spec.pitch * 1000),
+          ) / 1000
+        const front = sample(-offset - 1.5),
+          back = sample(-offset - pitch + 1.5)
+        const [x, y] = xy(front),
+          [u, w] = xy(back),
+          h1 = height(front),
+          h2 = height(back)
+        const tail = i > 0 && i === n - 1,
           cab = tail || i === 0
         if (Math.hypot(y - w, x - u) < 1) continue
         const angle = Math.atan2(y - w, x - u) + (tail ? Math.PI : 0)
         addCar(
           [variant, cab, tail, night].join(),
+          variant,
           spec,
           cab,
           tail,
           night,
           (x + u) / 2,
           (y + w) / 2,
-          z,
+          z + (h1 + h2) / 2,
           angle,
+          Math.atan2((h1 - h2) * (tail ? -1 : 1), Math.hypot(y - w, x - u)),
         )
       }
     }

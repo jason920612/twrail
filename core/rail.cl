@@ -402,3 +402,44 @@ fn driftResidual implements DriftResidual {
     let correction [residual,samples] = residual/(samples+20);
     return [correction] = correction<-2500 ? -2500 : (correction>2500 ? 2500 : correction);
 }
+
+// Demonstration timetable only. Mean running speeds are 18 and 55 m/s,
+// with acceleration and braking allowances. Station dwell is separate.
+intent AtlasRun<i64>(metres:1..300000, fast:0..1) -> 20..17000 {
+    uses [];
+    ensures result == (fast==1 ? 75+(metres+54)/55 : 25+(metres+17)/18);
+}
+fn atlasRun implements AtlasRun {
+    return [metres,fast] = fast==1 ? 75+(metres+54)/55 : 25+(metres+17)/18;
+}
+
+// Aerial follow camera. Heading changes are in tenths of a degree.
+// Ease toward the shortest signed arc and limit rotation to 36 degrees/s.
+intent ScenicPan<i64>(delta:-1800..1800, ms:1..250) -> -90..90 {
+    uses [];
+    ensures result == (delta*ms/400 > (36*ms+99)/100 ? (36*ms+99)/100 : (delta*ms/400 < 0-(36*ms+99)/100 ? 0-(36*ms+99)/100 : delta*ms/400));
+}
+fn scenicPan implements ScenicPan {
+    let step [delta,ms] = delta*ms/400;
+    let limit [ms] = (36*ms+99)/100;
+    return [step,limit] = step>limit ? limit : (step<0-limit ? 0-limit : step);
+}
+
+// Speed in decimetres per second, camera zoom in hundredths of a level.
+intent ScenicZoom<i64>(speed:0..1200, cars:1..20) -> 1500..1750 {
+    uses [];
+    ensures result == 1730-speed/10-cars*4;
+}
+fn scenicZoom implements ScenicZoom {
+    return [speed,cars] = 1730-speed/10-cars*4;
+}
+
+// Real car pitch in millimetres. Keep the centre of each body on the
+// rail spline, including the longer driving cars at both ends.
+intent ConsistOffset<i64>(index:0..19, cab:9000..30000, coach:9000..30000) -> 0..600000 {
+    uses [];
+    ensures result == (index==0 ? 0 : cab+(index-1)*coach);
+}
+fn consistOffset implements ConsistOffset {
+    return [index,cab,coach] = index==0 ? 0 : cab+(index-1)*coach;
+}

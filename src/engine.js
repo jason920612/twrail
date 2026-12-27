@@ -31,10 +31,14 @@ export function geometry(net) {
   function route(a, b, coast = false) {
     const key = [a, b, coast].join()
     if (cache.has(key)) return cache.get(key)
+    // On nationwide station-to-station runs, use the actual direct
+    // section even if a parallel line offers a shorter detour.
+    const direct = net.families && adj[a]?.find((e) => e.b === b)
     const queue = new Map([[a, 0]]),
       prev = {},
       done = new Set()
-    while (queue.size) {
+    if (direct) prev[b] = { u: a, ...direct }
+    while (!direct && queue.size) {
       let u,
         min = Infinity
       for (const [k, d] of queue)

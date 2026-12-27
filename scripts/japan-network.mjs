@@ -24,6 +24,24 @@ export async function mlit(owner = '西日本旅客鉄道') {
   )
 }
 const families = {
+  sanyo1: ['山陽線'],
+  sanyo2: ['山陽線'],
+  sanyo3: ['山陽線'],
+  setoohashi: ['宇野線', '本四備讃線'],
+  unominato: ['宇野線'],
+  ako2: ['赤穂線', '山陽線'],
+  tsuyama: ['津山線'],
+  hakubi1: ['伯備線'],
+  fukuen1: ['福塩線'],
+  kabe: ['山陽線', '可部線'],
+  geibi1: ['芸備線'],
+  kure: ['呉線', '山陽線'],
+  yamaguchi: ['山口線'],
+  sanin3: ['山陰線'],
+  sanin4: ['山陰線'],
+  imbi1: ['因美線'],
+  hakubi2: ['伯備線'],
+
   kosei: ['北陸線', '湖西線', '東海道線'],
   tozai: ['JR東西線', '片町線', '福知山線', '東海道線'],
   gakkentoshi: ['関西線', 'JR東西線', '片町線'],
@@ -56,6 +74,13 @@ export function trace(sections, lines, stops) {
     link(b, a, path.slice().reverse())
   }
   for (const { path } of sections) join(path[0].join(), path.at(-1).join(), path)
+  // Two endpoints on the Sanyo line at the Toda–Tonomi boundary
+  // are separated by about 12 metres in N02-25.
+  const gap = [
+    [131.69011, 34.0546],
+    [131.69019, 34.05468],
+  ]
+  if (stops.JW0155 && gap.every((p) => graph.has(p.join()))) join(gap[0].join(), gap[1].join(), gap)
   for (const [id, s] of Object.entries(stops)) {
     for (const { path } of s.platforms) {
       for (const p of [path[0], path.at(-1)]) join(id, p.join(), [s.p, p])
@@ -127,12 +152,12 @@ export function trace(sections, lines, stops) {
   edges['0467-0453'] = [p, ...path.slice(index)]
   return edges
 }
-export async function japanNetwork() {
+export async function japanNetwork(selected = corridors) {
   const [stations, sections] = await mlit()
   const stops = {},
     lines = {}
   const routes = new Set(Object.values(families).flat())
-  for (const [key, label] of Object.entries(corridors)) {
+  for (const [key, label] of Object.entries(selected)) {
     const response = await fetch('https://www.train-guide.westjr.co.jp/api/v3/' + key + '_st.json')
     let rows = (await response.json()).stations
     // The source includes bordering stations on separate branches.
@@ -140,9 +165,11 @@ export async function japanNetwork() {
     if (key === 'gakkentoshi') rows = rows.slice(1, -1)
     if (key === 'yumesaki') rows = rows.slice(1)
     lines[label] = rows.map(({ info }) => {
-      const id = jpId(info.code),
+      const id = jpId(info.code, key),
         name = info.name.normalize('NFKC').replace('忍ケ丘', '忍ヶ丘')
-      const platforms = stations.filter((s) => families[key].includes(s.line) && s.name === name)
+      const platforms = stations.filter(
+        (s) => families[key].includes(s.line) && s.name.replace('下祗園', '下祇園') === name,
+      )
       if (!platforms.length && id !== '0467') throw Error('Missing MLIT station ' + name)
       if (stops[id] && stops[id].name !== name) throw Error('Ambiguous ID ' + id)
       stops[id] ??= { name, p: platforms.length ? center(platforms[0].path) : null, platforms: [] }
