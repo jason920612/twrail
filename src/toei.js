@@ -10,6 +10,8 @@ export function updateTrip(t, snap, midnight, learner, core) {
     uncertainty,
     delay = 0
   const calls = [],
+    margins = [],
+    departureMargins = [],
     offsets = {}
   const sec = (x) => x - midnight
   for (const [station, a, d, seq, pickup, dropoff] of t.calls) {
@@ -38,9 +40,21 @@ export function updateTrip(t, snap, midnight, learner, core) {
     if (prev) arrival = Math.max(prev[2], arrival)
     departure = Math.max(arrival, departure)
     calls.push([station, arrival, departure, seq, pickup, dropoff])
+    margins.push(unc > 0 ? unc : null)
+    departureMargins.push(change?.[5] > 0 ? change[5] : null)
   }
   if (calls.length < 2) return null
-  const result = { ...t, calls, offsets, delay, observed, uncertainty, realtime: !!row }
+  const result = {
+    ...t,
+    calls,
+    margins,
+    departureMargins,
+    offsets,
+    delay,
+    observed,
+    uncertainty,
+    realtime: !!row,
+  }
   if (row?.at) {
     result.measured = row.at
     result.atSequence = row.stopped ? row.seq : undefined

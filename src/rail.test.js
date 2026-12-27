@@ -8,6 +8,106 @@ import { world, step, positions, addTrip, addTrack } from './sandbox.js'
 const core = new WebAssembly.Instance(new WebAssembly.Module(readFileSync('public/rail.wasm'))).exports
 const net = JSON.parse(readFileSync('public/network.json'))
 const route = geometry(net)
+import { timingBuffer, connection } from './planner.js'
+import { terminalRuntime, learnTerminal } from './interval-runtime.js'
+test('Terminal reports omit through-station dwell and share only past minute evidence', () => {
+  const terminal = metroTiming(route, 'MR28', 'MR27')
+  assert.equal(terminal.dwell, 0)
+  assert.equal(terminal.total, 175)
+  assert.equal(metroTiming(route, 'MR27', 'MR28').dwell, 27)
+  const dep = { center: 610, sigma: 7 },
+    state = {}
+  const first = terminalRuntime(state, 'A', 175, dep)
+  const start = terminalRuntime(state, 'B', 168, dep)
+  for (let i = 0; i < 6; i++) learnTerminal(state, 'A', 175, dep, 12)
+  assert.ok(terminalRuntime(state, 'B', 168, dep).center < start.center)
+  assert.equal(Math.round(first.center), 785)
+  const when = Date.parse('2026-12-27T14:00:00+08:00')
+  const metro = blankMetro()
+  ingestMetro(
+    metro,
+    [{ Station: '淡水站', Destination: '象山站', UpdateTime: '20261227140000' }],
+    when,
+    net,
+    route,
+    core,
+  )
+  const [trip] = metroTrips(metro, when, route, core)
+  assert.equal(trip.calls[0][2], trip.calls[0][1])
+  assert.equal(trip.margins[1], 60)
+  assert.ok(trip.margins[2] > trip.margins[1])
+})
+test('Robust routing retains a later, more precise feeder and applies both timing buffers', () => {
+  const path = () => ({ len: 1000 })
+  const feeder = (id, arrival, late) => ({
+    id,
+    kind: '區間',
+    calls: [
+      ['A', 10, 20],
+      ['B', arrival, arrival],
+    ],
+    bounds: [
+      [10, 10],
+      [arrival - 10, arrival + late],
+    ],
+  })
+  const fast = feeder('F', 100, 150),
+    safe = feeder('S', 110, 20)
+  const onward = {
+    id: 'T',
+    kind: '區間',
+    calls: [
+      ['B', 250, 270],
+      ['C', 500, 500],
+    ],
+    bounds: [
+      [230, 290],
+      [450, 530],
+    ],
+  }
+  const later = {
+    ...onward,
+    id: 'L',
+    calls: [
+      ['B', 500, 510],
+      ['C', 700, 700],
+    ],
+    margins: [20, 60],
+    bounds: null,
+  }
+  const search = (trains, robust) => plans(trains, 'A', 'C', 0, path, core, 120, robust)[0]
+  assert.equal(search([fast, safe, onward], false).legs[0].id, 'F')
+  const best = search([fast, safe, onward], true)
+  assert.equal(best.legs[0].id, 'S')
+  assert.equal(best.deficit, 0)
+  assert.deepEqual(best.legs[1].connection, { slack: 40, reserve: 40, margin: 0 })
+  assert.equal(search([fast, onward], true).deficit, 120)
+  assert.equal(search([fast, onward, later], true).legs[1].id, 'L')
+  assert.equal(timingBuffer(onward, 0, true), 20)
+  assert.equal(timingBuffer(later, 1), 60)
+  assert.equal(timingBuffer({ calls: [] }, 0), 90)
+  assert.equal(connection(core, -1, 120, 10, 20).margin, -151)
+})
+test('Replanning after a missed connection charges the walk exactly once across platforms', () => {
+  const path = () => ({ len: 1000 })
+  path.transfers = new Map([
+    ['D', ['B']],
+    ['B', ['D']],
+  ])
+  const train = {
+    id: 'T',
+    kind: '區間',
+    calls: [
+      ['D', 220, 240],
+      ['C', 500, 500],
+    ],
+    margins: [20, 60],
+  }
+  const search = (now) => plans([train], 'B', 'C', now, path, core, 120, true, true)
+  assert.equal(search(100)[0].deficit, 0)
+  assert.equal(search(110)[0].deficit, 10)
+  assert.equal(search(121).length, 0)
+})
 test('TDX only for elevated drift, active services and remaining budget', () => {
   const at = 100000000,
     model = fresh(),
@@ -770,13 +870,16 @@ test('Toei revisions are separate from true arrival audits and keyed by stop seq
     at: 100,
     stopped: true,
     times: [
-      [1, 90, 100, 30, false],
+      [1, 90, 100, 30, false, 45],
       [2, 210, 220, 60, true],
       [3, 340, 345, 60, false],
     ],
   }
   const snap = { at: 100, trips: { 'D/T·X': row } }
   const trip = updateTrip(t, snap, 0, audit, core)
+  assert.equal(timingBuffer(trip, 0), 30)
+  assert.equal(timingBuffer(trip, 0, true), 45)
+  assert.equal(timingBuffer(trip, 1, true), 90)
   assert.deepEqual(
     trip.calls.map((c) => c[3]),
     [1, 3],

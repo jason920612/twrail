@@ -222,3 +222,12 @@ intent LagMass<i64>(old:0..1000000, sample:0..1000000) -> 0..1000000 {
 fn lagMass implements LagMass {
     return [old,sample] = (old*99+sample+50)/100;
 }
+
+// Signed seconds left after walking, late arrival and early departure.
+intent ConnectionMargin<i64>(gap:-86400..86400, walk:0..3600, late:0..3600, early:0..3600) -> -97200..86400 {
+    uses [];
+    ensures result == (gap-walk-late-early);
+}
+fn connectionMargin implements ConnectionMargin {
+    return [gap,walk,late,early] = gap-walk-late-early;
+}

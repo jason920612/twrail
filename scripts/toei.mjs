@@ -53,6 +53,7 @@ export function decodeToei(updates, vehicles, now) {
         +x.departure?.time || 0,
         x.arrival?.uncertainty ?? null,
         x.scheduleRelationship === 'SKIPPED',
+        x.departure?.uncertainty ?? null,
       ]),
     }
   }

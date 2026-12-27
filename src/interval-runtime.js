@@ -44,3 +44,26 @@ export function updateRuntime(p, minute, core) {
   learnRuntime(p.grid, p.departure, minute)
   return estimate
 }
+
+// Terminal reports need not include a full dwell. Pool the difference
+// from published travel time across termini while each direction is sparse.
+export function terminalRuntime(state, key, travel, departure) {
+  const pool = (state.pool ??= runtimeModel(120, 25))
+  const local = ((state.runs ??= {})[key] ??= { grid: runtimeModel(travel, 25), n: 0 })
+  const shared = predictRuntime(pool, departure)
+  const own = predictRuntime(local.grid, departure)
+  const w = local.n / (local.n + 4)
+  const center = shared.center + travel - 120
+  return {
+    center: Math.max(departure.center + 30, w * own.center + (1 - w) * center),
+    sigma: Math.sqrt(
+      w * own.sigma ** 2 + (1 - w) * shared.sigma ** 2 + w * (1 - w) * (own.center - center) ** 2,
+    ),
+  }
+}
+export function learnTerminal(state, key, travel, departure, minute) {
+  const local = state.runs[key]
+  learnRuntime(local.grid, departure, minute)
+  learnRuntime(state.pool, { ...departure, center: departure.center + travel - 120 }, minute)
+  local.n++
+}

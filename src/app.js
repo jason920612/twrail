@@ -1,4 +1,5 @@
 import { previewTrack, buildTrack } from './construction.js'
+import { connection, timingBuffer } from './planner.js'
 import { savedNames, saveWorld, readWorld } from './saves.js'
 import { market, account } from './operator.js'
 import { useGrowth } from './quantized.js'
@@ -118,14 +119,47 @@ function trackPlan(index) {
     walkTo: item.walkTo,
     finish: item.arrival,
   }
+  drawJourney()
+  $('#journey').hidden = false
+  showTrip()
+}
+function drawJourney() {
   view.journey(
-    item.legs.flatMap((l) => {
+    journey.legs.slice(journey.index).flatMap((l) => {
       const t = trips.find((t) => t.id === l.id)
       return l.via.slice(1).map((s, i) => route(l.via[i], s, t?.coast).points)
     }),
   )
-  $('#journey').hidden = false
+}
+function switchConnection() {
+  const j = journey
+  if (!j?.alt) return
+  const expected = j.alt
   showTrip()
+  if (
+    !journey ||
+    !j.alt ||
+    j.alt.arrival !== expected.arrival ||
+    j.alt.legs.length !== expected.legs.length ||
+    j.alt.legs.some(
+      (l, i) =>
+        l.id !== expected.legs[i].id ||
+        l.start !== expected.legs[i].start ||
+        l.origin !== expected.legs[i].origin ||
+        l.s !== expected.legs[i].s,
+    )
+  ) {
+    toast('班次已有更新，請確認最新建議')
+    return
+  }
+  j.legs.splice(j.index + 1, Infinity, ...structuredClone(expected.legs))
+  j.finish = expected.arrival
+  j.walkTo = expected.walkTo
+  j.alt = null
+  j.altKey = null
+  drawJourney()
+  showTrip()
+  toast('已更新後續班次與到站提醒')
 }
 function showTrip() {
   if (!journey) return
@@ -151,31 +185,75 @@ function showTrip() {
   const call = t?.calls.find(
     ([s, , , seq]) => s === leg.s && (leg.arrivalSequence == null || leg.arrivalSequence === seq),
   )
-  if (call) leg.arr = call[1]
-  if (now >= leg.arr) {
+  if (call) {
+    leg.arr = call[1]
+    leg.late = timingBuffer(t, t.calls.indexOf(call))
+    if (!next) j.finish = leg.arr + (j.walkTo ? j.walk : 0)
+  }
+  const left = Math.ceil((leg.arr - now) / 60)
+  if (left > 0 && left <= 3 && !j.warn) {
+    j.warn = true
+    toast('即將抵達 ' + net.stops[leg.s].name + '，請準備下車')
+  }
+  const onward = next && trips.find((t) => t.id === next.id)
+  const transfer = onward?.calls.find(
+    ([s, , , seq]) => s === next.origin && (next.boardingSequence == null || next.boardingSequence === seq),
+  )
+  if (transfer) {
+    next.start = transfer[2]
+    next.early = timingBuffer(onward, onward.calls.indexOf(transfer), true)
+  }
+  const arrived = now >= leg.arr
+  const missed = next && (!transfer || next.start < leg.arr + j.walk)
+  if (arrived && !missed) {
     j.index++
+    j.alt = null
+    j.altKey = null
     j.warn = false
     showTrip()
     return
   }
-  const left = Math.ceil((leg.arr - now) / 60)
-  if (left <= 3 && !j.warn) {
-    j.warn = true
-    toast('即將抵達 ' + net.stops[leg.s].name + '，請準備下車')
-  }
-  const transfer =
-    next &&
-    trips
-      .find((t) => t.id === next.id)
-      ?.calls.find(
-        ([s, , , seq]) =>
-          s === next.origin && (next.boardingSequence == null || next.boardingSequence === seq),
-      )
-  if (transfer) next.start = transfer[2]
   let warning = ''
-  if (next && leg.arr + j.walk > next.start) {
-    const alt = plans(trips, leg.s, j.to, leg.arr + j.walk, route, core, j.walk)[0]
-    warning = alt ? '轉乘時間不足，建議改搭 ' + esc(alt.legs[0].id) + ' 次' : '轉乘時間不足，請重新規劃'
+  if (next) {
+    const link = connection(core, next.start - leg.arr, j.walk, leg.late, next.early)
+    if (!transfer || link.margin < 0) {
+      const ready = arrived ? Math.ceil(now) : leg.arr + leg.late
+      const key = [j.index, ready, next.start, link.margin, !!transfer].join('/')
+      if (j.altKey !== key || j.altTrips !== trips) {
+        j.altKey = key
+        j.altTrips = trips
+        const used = new Set(j.legs.slice(0, j.index + 1).map((l) => l.id))
+        const alt = plans(
+          trips.filter((t) => !used.has(t.id)),
+          leg.s,
+          j.to,
+          ready,
+          route,
+          core,
+          j.walk,
+          true,
+          true,
+        ).find((r) => !r.deficit && r.legs[0].id !== next.id)
+        j.alt = alt
+      }
+      warning = !transfer
+        ? '後續班次待確認'
+        : link.slack < 0
+          ? '轉乘時間不足'
+          : '轉乘緩衝差 ' + duration(-link.margin)
+      const option = j.alt?.legs[0]
+      warning += option
+        ? '，可改搭 ' +
+          hh(option.start).slice(0, 5) +
+          ' ' +
+          platformName(option.origin) +
+          ' ' +
+          esc(option.id)
+        : '，請重新規劃'
+    } else {
+      j.alt = null
+      j.altKey = null
+    }
   }
   $('#journey').innerHTML =
     '<div><b>' +
@@ -183,11 +261,17 @@ function showTrip() {
     ' → ' +
     name(leg.s) +
     '</b>　' +
-    (now < leg.start ? hh(leg.start).slice(0, 5) + ' 開車' : '約 ' + left + ' 分後下車') +
+    (arrived
+      ? '請確認轉乘'
+      : now < leg.start
+        ? hh(leg.start).slice(0, 5) + ' 開車'
+        : '約 ' + left + ' 分後下車') +
     (next ? ' · 轉 ' + esc(next.id) : '') +
     '<p class="warn">' +
     warning +
-    '</p></div>' +
+    '</p>' +
+    (j.alt ? btn('switchConnection', '改搭此班 · ' + hh(j.alt.arrival).slice(0, 5) + ' 抵達') : '') +
+    '</div>' +
     btn('untrack', ico(X), 'plain')
 }
 const view = createMap((type, id) => {
@@ -430,7 +514,7 @@ function render() {
     el.innerHTML =
       field('出發站', choose('from', from)) +
       field('目的站', choose('to', to)) +
-      row(btn('swap', '交換起訖'), select('sort', ['最快抵達', '最少轉乘', '最低估價'], sort)) +
+      row(btn('swap', '交換起訖'), select('sort', ['最快抵達', '穩健轉乘', '最少轉乘', '最低估價'], sort)) +
       field(
         '站內步行時間',
         select(
@@ -451,7 +535,7 @@ function render() {
           ? 'JR 西日本依當前區間推演，停靠與時間僅供模擬。'
           : '使用當前時間及當日班表，北捷依近期進站資料推演，最多轉乘兩次。') +
       (jp ? '' : ' 票價為距離試算。') +
-      '轉乘指標為時間餘裕估計。</p><div id="plans">' +
+      '穩健轉乘優先保留足夠步行與誤差緩衝的班次，再依抵達時間排序。缺少誤差資料時每班預留 90 秒。</p><div id="plans">' +
       planHTML +
       '</div>'
   }
@@ -636,8 +720,22 @@ function radarList() {
       )
       .join('') || empty('目前沒有符合條件的列車'))
 }
+const duration = (s) =>
+  s < 60 ? s + ' 秒' : Math.floor(s / 60) + ' 分' + (s % 60 ? ' ' + (s % 60) + ' 秒' : '')
+function transferNote(link) {
+  if (!link) return ''
+  return (
+    '<small class="' +
+    (link.margin < 0 ? 'warn' : '') +
+    '">扣除步行餘 ' +
+    duration(link.slack) +
+    ' · ' +
+    (link.margin < 0 ? '緩衝差 ' + duration(-link.margin) : '已預留 ' + duration(link.reserve)) +
+    '</small>'
+  )
+}
 function plan() {
-  const results = plans(trips, from, to, now, route, core, walk)
+  const results = plans(trips, from, to, now, route, core, walk, sort === '穩健轉乘')
   if (sort === '最少轉乘') results.sort((a, b) => a.legs.length - b.legs.length)
   if (sort === '最低估價') results.sort((a, b) => a.price - b.price)
   options = results.slice(0, 10)
@@ -671,9 +769,11 @@ function plan() {
                   ' ' +
                   platformName(l.origin) +
                   ' → ' +
+                  hh(l.arr).slice(0, 5) +
+                  ' ' +
                   platformName(l.s) +
                   '</p>' +
-                  (l.chance < 100 ? '<small class="warn">轉乘餘裕 ' + l.chance + ' / 100</small>' : '') +
+                  transferNote(l.connection) +
                   '</div>',
               )
               .join('') +
@@ -1138,6 +1238,7 @@ document.addEventListener('click', async (e) => {
   }
   if (act === 'plan') plan()
   if (act === 'track') trackPlan(+id)
+  if (act === 'switchConnection') switchConnection()
   if (act === 'untrack') stopJourney()
   if (act === 'swap') {
     ;[from, to] = [to, from]
@@ -1401,6 +1502,7 @@ document.addEventListener('change', (e) => {
   if (id === 'from') from = v
   if (id === 'to') to = v
   if (id === 'walk') walk = +v
+  if (['sort', 'walk', 'from', 'to'].includes(id) && planHTML && tab === 1) plan()
   if (id === 'station' || id === 'controlStation') {
     station = v
     render()

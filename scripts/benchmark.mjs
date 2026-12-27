@@ -131,10 +131,17 @@ const growth = Object.fromEntries(
     report(trials.map((row) => Math.max(0, -30 - row[i], row[i] - 60))),
   ]),
 )
+const updates = distinctUpdates(blind)
+const oldRoute = Object.assign((...args) => route(...args), { metroTimes: route.metroTimes })
+function compareTerminals(path) {
+  const xs = receiptStudy(updates, path, core).corrected
+  return { ...report(xs), over30: xs.filter((x) => x > 30).length }
+}
 console.log(
   JSON.stringify(
     {
       tokyo: compareToei(route, core, report),
+      terminalComparison: { fixedDwell: compareTerminals(oldRoute), pooled: compareTerminals(route) },
       receipt: Object.fromEntries(
         Object.entries(receiptStudy(distinctUpdates(blind), route, core)).map(([k, v]) => [k, report(v)]),
       ),

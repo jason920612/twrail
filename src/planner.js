@@ -25,19 +25,42 @@ function priceFor(t, a, b, route, km) {
   if (t.metro) return Math.min(65, Math.max(20, Math.ceil(km / 3) * 5 + 10))
   return Math.max(15, Math.round(km * (t.kind.startsWith('區') ? 1.72 : 2.8)))
 }
-function retain(labels, station, item) {
+// These are scheduling buffers, not calibrated on-time probabilities.
+export function timingBuffer(train, index, early = false) {
+  const bounds = train?.bounds?.[index]
+  const arrival = train?.calls?.[index]?.[1]
+  const buffers = early && train?.departureMargins ? train.departureMargins : train?.margins
+  const value = bounds ? (early ? arrival - bounds[0] : bounds[1] - arrival) : buffers?.[index]
+  return Number.isFinite(value) ? Math.min(3600, Math.max(0, Math.ceil(value))) : 90
+}
+export function connection(core, gap, walk, late, early) {
+  const slack = Math.floor(gap) - walk
+  const margin = core.connectionMargin(
+    Math.max(-86400, Math.min(86400, Math.floor(gap))),
+    walk,
+    late,
+    early,
+  )
+  return { slack, margin, reserve: late + early }
+}
+function retain(labels, station, item, robust) {
   const list = labels.get(station) || []
-  if (list.some((x) => x.arrival <= item.arrival && x.price <= item.price)) return
-  labels.set(station, [...list.filter((x) => x.arrival < item.arrival || x.price < item.price), item])
+  const dominates = (a, b) =>
+    a.arrival <= b.arrival &&
+    a.price <= b.price &&
+    (!robust || (a.deficit <= b.deficit && a.arrival + a.late <= b.arrival + b.late))
+  if (list.some((x) => dominates(x, item))) return
+  labels.set(station, [...list.filter((x) => !dominates(item, x)), item])
 }
 // Search each boarding count separately. A later but cheaper train can be
 // preferable for a connection and must survive into the following round.
-export function plans(trains, from, to, now, route, core, walk = 300) {
+export function plans(trains, from, to, now, route, core, walk = 300, robust = false, firstWalk = false) {
   const destinations = new Set([to, ...(route.transfers?.get(to) || [])])
   if (destinations.has(from)) return []
   const results = new Map(),
     distances = new Map()
-  let state = new Map([[from, [{ arrival: now, legs: [], price: 0 }]]])
+  let state = new Map([[from, [{ arrival: now, legs: [], price: 0, deficit: 0, late: 0 }]]])
+  const better = (a, b) => (robust && a.deficit !== b.deficit ? a.deficit < b.deficit : a.price < b.price)
   for (let round = 0; round < 3; round++) {
     const next = new Map()
     for (const t of trains) {
@@ -65,7 +88,9 @@ export function plans(trains, from, to, now, route, core, walk = 300) {
                 ? totalFare - (prior?.subway ? prior.totalFare || 0 : 0)
                 : priceFor(t, origin, s, route, km[index] - board.km)
             const price = prev.price + (fare || 0)
-            if (best && best.price <= price) continue
+            const deficit = board.deficit
+            if (best && !better({ price, deficit }, best)) continue
+            const late = timingBuffer(t, index)
             const leg = {
               id: t.id,
               line: t.line,
@@ -82,28 +107,41 @@ export function plans(trains, from, to, now, route, core, walk = 300) {
               subway,
               startZone,
               totalFare,
+              late,
+              early: board.early,
+              connection: board.connection,
               chance: round
-                ? core.transfer(Math.min(86400, Math.floor(start - prev.arrival)), walk, 180)
+                ? core.transfer(
+                    Math.min(86400, Math.floor(start - prev.arrival)),
+                    walk,
+                    Math.max(1, Math.min(3600, board.connection.reserve)),
+                  )
                 : 100,
             }
-            best = { arrival: arr, price, legs: [...prev.legs, leg] }
+            best = { arrival: arr, price, late, deficit, legs: [...prev.legs, leg] }
           }
           if (best) {
             if (destinations.has(s)) {
               const item = { ...best, arrival: arr + (s === to ? 0 : walk), walkTo: s === to ? null : to }
               const key = t.id + '-' + s + '-' + round
               const old = results.get(key)
-              if (!old || old.price > item.price) results.set(key, item)
-            } else retain(next, s, best)
+              if (!old || better(item, old)) results.set(key, item)
+            } else retain(next, s, best, robust)
           }
         }
         if (destinations.has(s) || (t.toei && t.calls[index][4] === 1)) continue
         const sources = [s, ...(route.transfers?.get(s) || [])]
         for (const source of sources) {
-          const time = round || source !== s ? walk : 0
+          const time = round || firstWalk || source !== s ? walk : 0
           for (const prev of state.get(source) || []) {
             if (dep < prev.arrival + time || prev.legs.some((l) => l.id === t.id)) continue
+            const early = timingBuffer(t, index, true)
+            const link =
+              round || firstWalk ? connection(core, dep - prev.arrival, walk, prev.late, early) : null
             boards.push({
+              early,
+              connection: link,
+              deficit: link ? Math.max(prev.deficit, -link.margin) : 0,
               km: km[index],
               index,
               sequence: t.toei ? t.calls[index][3] : undefined,
@@ -124,6 +162,10 @@ export function plans(trains, from, to, now, route, core, walk = 300) {
     unique.set(key, item)
   }
   return [...unique.values()].sort(
-    (a, b) => a.arrival - b.arrival || a.legs.length - b.legs.length || a.price - b.price,
+    (a, b) =>
+      (robust ? a.deficit - b.deficit : 0) ||
+      a.arrival - b.arrival ||
+      a.legs.length - b.legs.length ||
+      a.price - b.price,
   )
 }

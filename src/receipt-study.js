@@ -1,6 +1,12 @@
 import { metroTiming } from './metro.js'
 import { condition } from './quantized.js'
-import { runtimeModel, predictRuntime, learnRuntime } from './interval-runtime.js'
+import {
+  runtimeModel,
+  predictRuntime,
+  learnRuntime,
+  terminalRuntime,
+  learnTerminal,
+} from './interval-runtime.js'
 
 // The source timestamp has been truncated. Infer the distribution of
 // ingestion lag from overlapping feasible intervals, without exact labels.
@@ -47,6 +53,7 @@ export function inferReceipt(lag, minute, received, prior, core) {
 // matching later updates. Only the scorer sees the original seconds.
 export function receiptForecasts(masked, route, core, state = {}) {
   const lag = (state.lag ??= newLag()),
+    terminals = (state.terminals ??= {}),
     pending = new Map(state.pending),
     sections = new Map(state.sections),
     out = new Map()
@@ -87,21 +94,26 @@ export function receiptForecasts(masked, route, core, state = {}) {
         current: corrected.center,
         baseline: plain.center,
       })
-      learnRuntime(sections.get(prev.section), prev.departure, r.minute)
+      if (prev.travel) learnTerminal(terminals, prev.section, prev.travel, prev.departure, r.minute)
+      else learnRuntime(sections.get(prev.section), prev.departure, r.minute)
     }
     const base = Math.min(3500, 54 + route(r.station, r.next).len / 16)
     const section = r.station + '-' + r.next
-    if (!sections.has(section))
-      sections.set(section, runtimeModel(metroTiming(route, r.station, r.next)?.total ?? base, 10))
+    const timing = metroTiming(route, r.station, r.next)
+    const travel = timing?.terminal ? timing.travel : undefined
+    if (!travel && !sections.has(section)) sections.set(section, runtimeModel(timing?.total ?? base, 10))
     const grid = sections.get(section)
+    const predict = (dep) =>
+      travel ? terminalRuntime(terminals, section, travel, dep) : predictRuntime(grid, dep)
     const dest = key(r, r.next)
     pending.set(dest, [
       ...(pending.get(dest) || []).filter((p) => r.received - p.issued <= 420),
       {
         minute: r.minute,
         issued: r.received,
-        plain: predictRuntime(grid, plain),
-        corrected: predictRuntime(grid, corrected),
+        plain: predict(plain),
+        corrected: predict(corrected),
+        travel,
         base,
         section,
         departure: plain,

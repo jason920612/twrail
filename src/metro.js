@@ -36,8 +36,9 @@ export function metroTiming(route, from, to) {
   const key = from + '-' + to
   const travel = route.metroTimes?.travel[key]
   if (!travel) return null
-  const dwell = route.metroTimes.dwell[key] ?? 30
-  return { travel, dwell, total: travel + dwell }
+  const terminal = route.metroTerminals?.has(key) ?? false
+  const dwell = terminal ? 0 : (route.metroTimes.dwell[key] ?? 30)
+  return { travel, dwell, total: travel + dwell, terminal }
 }
 function section(state, from, to, route, core) {
   const key = from + '-' + to
@@ -110,7 +111,20 @@ export function metroTrips(state, now, route, core) {
     .filter((r) => r.at <= now && now - r.at < (r.eta + 65) * 1000)
     .map((r) => {
       let clock = Math.round((r.at - midnight) / 1000)
+      let variance = 0
+      const margins = []
       const calls = r.path.map((s, i) => {
+        if (i) {
+          const key = r.path[i - 1] + '-' + s
+          const errors = state.learned[key]?.errors || []
+          const fallback = route.metroTerminals?.has(key) ? 60 : 30
+          const p90 =
+            errors.length >= 10
+              ? errors.slice().sort((a, b) => a - b)[Math.ceil(errors.length * 0.9) - 1]
+              : fallback
+          variance += Math.max(15, p90) ** 2
+        }
+        margins.push(Math.ceil(Math.sqrt(variance)))
         if (i) clock += i === 1 ? r.eta : section(state, r.path[i - 1], s, route, core)
         const dwell = i === r.path.length - 1 ? 0 : (metroTiming(route, s, r.path[i + 1])?.dwell ?? 30)
         return [s, clock, clock + dwell]
@@ -123,6 +137,7 @@ export function metroTrips(state, now, route, core) {
         color: r.color,
         cars: r.line === '文湖線' ? 4 : 6,
         observed: r.path[0],
+        margins,
         calls,
       }
     })

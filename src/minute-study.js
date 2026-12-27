@@ -1,4 +1,10 @@
-import { runtimeModel, predictRuntime, updateRuntime } from './interval-runtime.js'
+import {
+  runtimeModel,
+  predictRuntime,
+  updateRuntime,
+  terminalRuntime,
+  learnTerminal,
+} from './interval-runtime.js'
 import { condition } from './quantized.js'
 import { metroTiming } from './metro.js'
 
@@ -7,6 +13,7 @@ import { metroTiming } from './metro.js'
 export function predictMinutes(input, route, core) {
   const grids = new Map()
   const timedGrids = new Map()
+  const terminals = {}
   const incoming = new Map(),
     sections = new Map(),
     pools = new Map(),
@@ -38,7 +45,10 @@ export function predictMinutes(input, route, core) {
       )
       estimate = condition(r.minute, p.forecast, core, 1000, false)
       departure = updateRuntime(p, r.minute, core)
-      timedDeparture = updateRuntime(p.timed, r.minute, core)
+      if (p.timed.travel) {
+        timedDeparture = condition(r.minute, p.timed.interval, core, 1000, false)
+        learnTerminal(terminals, p.timed.key, p.timed.travel, p.timed.departure, r.minute)
+      } else timedDeparture = updateRuntime(p.timed, r.minute, core)
       results.set(r.id, {
         timedCurrent: timedDeparture.center,
         timedNext: Math.round(p.timed.interval.center),
@@ -79,13 +89,18 @@ export function predictMinutes(input, route, core) {
     if (!grids.has(k)) grids.set(k, runtimeModel(base))
     const grid = grids.get(k)
     const interval = predictRuntime(grid, departure)
-    if (!timedGrids.has(k))
-      timedGrids.set(k, runtimeModel(metroTiming(route, r.station, r.next)?.total ?? base, 10))
+    const timing = metroTiming(route, r.station, r.next)
+    const travel = timing?.terminal ? timing.travel : undefined
+    if (!travel && !timedGrids.has(k)) timedGrids.set(k, runtimeModel(timing?.total ?? base, 10))
     const timedGrid = timedGrids.get(k)
     const timed = {
+      key: k,
+      travel,
       departure: timedDeparture,
       grid: timedGrid,
-      interval: predictRuntime(timedGrid, timedDeparture),
+      interval: travel
+        ? terminalRuntime(terminals, k, travel, timedDeparture)
+        : predictRuntime(timedGrid, timedDeparture),
     }
     const dest = [r.day, r.dest, r.next].join('/')
     incoming.set(dest, [

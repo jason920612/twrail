@@ -1,4 +1,5 @@
 import { motionTimes } from './toei.js'
+import { metroLines } from './metro.js'
 import { japanPath } from './japan.js'
 import { interchanges } from './planner.js'
 export { plans } from './planner.js'
@@ -70,6 +71,14 @@ export function geometry(net) {
   route.transfers = interchanges(net)
   route.fares = net.fares
   route.metroTimes = net.metroTimes
+  route.metroTerminals = new Set()
+  for (const line of metroLines) {
+    const ids = net.lines?.[line]
+    if (ids?.length > 1) {
+      route.metroTerminals.add(ids[0] + '-' + ids[1])
+      route.metroTerminals.add(ids.at(-1) + '-' + ids.at(-2))
+    }
+  }
   return route
 }
 export function point(path, d) {
