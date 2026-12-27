@@ -89,6 +89,7 @@ export function applyBias(trips, bias) {
       const correction = Math.max(min, Math.min(max, b.value))
       call[1] += correction
       call[2] += correction
+      if (t.bounds) t.bounds[i] = t.bounds[i].map((x) => x + correction)
       ;(t.adjustments ??= {})[call[0]] = correction
     }
   }

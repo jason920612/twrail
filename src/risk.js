@@ -1,3 +1,4 @@
+import { gap } from './quantized.js'
 // Learn how often the decaying delay estimate misses the next report by >15s. Minute reports are a drift proxy only.
 // An age bucket and the preceding disruption regime partition the validation set.
 export function predicted(delay, minutes) {
@@ -7,7 +8,7 @@ export function assess(state, now, model, core, validation) {
   const age = Math.max(0, (now - (state.at || 0)) / 60000)
   const bucket = [5, 10, 20, 40, 80].find((t) => age < t) || 160
   const rank = state.rapid || 0
-  const key = '15s-' + bucket + '-' + (rank > 0.2 ? 'volatile' : 'normal')
+  const key = 'interval15-' + bucket + '-' + (rank > 0.2 ? 'volatile' : 'normal')
   const { miss = 0, n = 0 } = state.bins?.[key] || {}
   const errors = Object.entries(model.sections)
     .filter(([k]) => k.startsWith('TRA:'))
@@ -35,7 +36,7 @@ export function assess(state, now, model, core, validation) {
 export function allowed(risk, budget, clock) {
   return !!risk.active && risk.due && risk.used < 48 && clock >= (budget.next || 0)
 }
-export function record(state, snap, decision) {
+export function record(state, snap, decision, estimates = {}) {
   if (!snap.rows.length || state.at >= snap.at) return state
   let miss = 0,
     n = 0
@@ -44,7 +45,7 @@ export function record(state, snap, decision) {
     delays[t.id] = t.delay
     if (state.delays?.[t.id] != null && decision.age < 180) {
       n++
-      if (Math.abs(t.delay - predicted(state.delays[t.id], decision.age)) * 60 > 15) miss++
+      if (gap(estimates[t.id] ?? state.delays[t.id] * 60, t.delay) > 15) miss++
     }
   }
   const bins = state.bins || {}

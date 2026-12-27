@@ -9,7 +9,8 @@
     "core": "node scripts/core.mjs",
     "start": "node scripts/start.mjs",
     "preview": "vite preview --host 127.0.0.1",
-    "network": "node scripts/network.mjs"
+    "network": "node scripts/network.mjs",
+    "benchmark": "node scripts/benchmark.mjs"
   },
   "repository": {
     "type": "git",

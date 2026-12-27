@@ -191,3 +191,64 @@ test('validated station corrections preserve arrival order and overrun risk rais
   assert.equal(assess(state, 1600000, fresh(), core).due, false)
   assert.equal(assess(state, 1600000, fresh(), core, { n: 8, recentMiss: 1 }).due, true)
 })
+
+import { condition, blankFilter, updateFilter, distinctReports, gap, strategy } from './quantized.js'
+import { blankMetro, ingestMetro, metroTrips } from './metro.js'
+test('minute interval inference respects known truncation, unknown rounding, and independent evidence', () => {
+  const earliest = condition(2, { center: 123, sigma: 7 }, core, 1000, false)
+  const latest = condition(2, { center: 176, sigma: 7 }, core, 1000, false)
+  assert.ok(earliest.center >= 120 && earliest.center < 135)
+  assert.ok(latest.center > 160 && latest.center < 180)
+  assert.equal(core.minuteWeight(-30, 500), 500)
+  assert.equal(core.minuteWeight(30, 500), 500)
+  assert.equal(core.minuteWeight(0, 500), 1000)
+  assert.equal(core.minuteWeight(60, 500), 0)
+  assert.equal(gap(175, 2), 0)
+  assert.equal(gap(195, 2), 15)
+  assert.equal(strategy({ n: 25, filtered: 100, carry: 90 }), 'carry')
+  assert.equal(strategy({ n: 25, filtered: 80, carry: 90 }), 'filter')
+})
+test('repeated or inconsistent reports do not multiply evidence', () => {
+  const a = { id: '7', station: '1000', delay: 2 }
+  assert.deepEqual(distinctReports([a, a]), [a])
+  assert.deepEqual(distinctReports([a, { ...a, station: '1010' }]), [])
+  const filter = blankFilter()
+  const trips = [
+    {
+      id: '7',
+      kind: '區間',
+      calls: [
+        ['1000', 28800, 28830],
+        ['1010', 29000, 29030],
+      ],
+    },
+  ]
+  updateFilter(filter, trips, { at: 120000, rows: [a, a] }, core)
+  updateFilter(filter, trips, { at: 180000, rows: [a] }, core)
+  assert.equal(filter.trains['7'].count, 1)
+  updateFilter(filter, trips, { at: 320000, rows: [{ ...a, station: '1010' }] }, core)
+  assert.equal(filter.trains['7'].count, 2)
+  assert.equal(filter.losses.n, 1)
+})
+test('metro arrival reports remain separate from TRA, and route changes require walking', () => {
+  const metro = blankMetro(),
+    when = Date.parse('2026-12-27T14:00:00+08:00')
+  const row = { Station: '忠孝新生站', Destination: '頂埔站', UpdateTime: '20261227140000' }
+  ingestMetro(metro, [row, row], when, net, route, core)
+  const tr = metroTrips(metro, when, route, core)
+  assert.equal(tr.length, 1)
+  const taipei = tr[0].calls.find((c) => c[0] === net.transfers['1000'])
+  assert.ok(taipei)
+  const onward = {
+    id: '123',
+    kind: '區間',
+    calls: [
+      ['1000', taipei[1] + 80, taipei[1] + 200],
+      ['1010', taipei[1] + 400, taipei[1] + 425],
+    ],
+  }
+  const search = (walk) => plans([...tr, onward], tr[0].calls[0][0], '1010', 50400, route, core, walk)
+  assert.equal(search(300).length, 0)
+  assert.equal(search(120)[0].legs[1].walkFrom, net.transfers['1000'])
+  assert.equal(metroTrips(metro, when + 200000, route, core).length, 0)
+})

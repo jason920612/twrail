@@ -28,10 +28,12 @@ npm start
 服務每 61 秒**本機評估**偏移風險。開分頁、拖曳時間、重整畫面都不直接觸發 TDX。班表與最新延誤估計是兩個獨立來源。
 
 1. 找出班表中正在運行的列車。完全沒有觀測時，以一次全台校正建立基準。
-2. 依資料年齡、歷史區間誤差、嚴重誤點比例和最近一次校正的偏差估算風險。每次校正按相同車次比對新回報與先前推估，記錄回報差距超過 15 秒的比例，僅作為風險訊號。依年齡及波動分組，以 Codelang 的 drift 更新平滑後的估計，並保留隨資料老化增加的風險下限。
+2. 依資料年齡、歷史區間誤差、嚴重誤點比例和最近一次校正的偏差估算風險。每次校正按相同車次比對新回報與先前推估，記錄估值超過相容區間 15 秒的比例，僅作為風險訊號。依年齡及波動分組，以 Codelang 的 drift 更新平滑後的估計，並保留隨資料老化增加的風險下限。
 3. 預設門檻為 55%，兩次自動請求至少間隔 5 分鐘，每台伺服器每天最多 48 次嘗試，依台灣日期計算。HTTP 429 會延長等待時間。這些是應用程式的保守設定，請以 [TDX 會員方案](https://tdx.transportdata.tw/pricing) 確認實際額度。用量計數不涵蓋其他程式、授權請求或同一金鑰的其他部署。
-4. 超過五分鐘後，舊延誤逐漸衰減。初始風險門檻與衰減係數是工程假設，未完成長期機率校準。風險分數衡量延誤估值的偏移，無法換算成 GPS 距離。
+4. 優先以連續分鐘回報和班表估算可追回的延誤。無法配對時，五分鐘後逐漸降低既有誤點。初始風險門檻與衰減係數是工程假設，未完成長期機率校準。風險分數衡量延誤估值的偏移，無法換算成 GPS 距離。
 5. 區間模型依車種和起訖站記錄觀測秒數。新的加權估計需在下一筆獨立觀測優於舊值才會採用。保存最近十個舊值。模型及快照放在 local/，由使用者管理保留期限。
+
+詳細方法及本機回測見[從分鐘回報推估秒數](PREDICTION.md)。
 
 ## 到站預測目標
 
@@ -43,7 +45,8 @@ npm start
 
 ## 覆蓋與資料限制
 
-- [台鐵 ODS 每日班表](https://ods.railway.gov.tw/tra-ods-web/ods/download/dataResource/railway_schedule/JSON/list)、[站點](https://ods.railway.gov.tw/tra-ods-web/ods/download/dataResource/0518b833e8964d53bfea3f7691aea0ee) 和 [TDX 列車動態](https://data.gov.tw/dataset/161161)。收入台鐵主要幹線及部分支線。公開班表每日快取，TDX 用於校正延誤。未涵蓋台灣高鐵及各地捷運。
+- [台鐵 ODS 每日班表](https://ods.railway.gov.tw/tra-ods-web/ods/download/dataResource/railway_schedule/JSON/list)、[站點](https://ods.railway.gov.tw/tra-ods-web/ods/download/dataResource/0518b833e8964d53bfea3f7691aea0ee) 和 [TDX 列車動態](https://data.gov.tw/dataset/161161)。收入台鐵主要幹線及部分支線。公開班表每日快取，TDX 用於校正延誤。台灣高鐵與其他城市軌道仍未完整涵蓋。
+- [台北捷運進站回報](https://data.taipei/dataset/detail?id=6556e1e8-c908-42d5-b984-b3f7337b139b)及[出入口座標](https://data.taipei/dataset/detail?id=cfa4778c-62c1-497b-b704-756231de348b)，來源為台北捷運公司、台北市資料大平臺，依政府資料開放授權條款第 1 版使用。包含文湖、淡水信義、松山新店、中和新蘆及板南線。每 31 秒取一次進站資料，不消耗 TDX 額度。北捷暫編車次使用目的地及相鄰站序推估。台北車站、南港、松山、板橋與萬華附近可步行銜接台鐵。
 - [JR 西日本列車走行位置](https://www.train-guide.westjr.co.jp/) 涵蓋 JR 京都線、大阪環狀線、嵯峨野線、奈良線京都至木津段。每 61 秒更新。資料可用性取決於營運方，未取得日本全國時刻表。區間中點、後續停靠、車種、編組與車站中心可能存在誤差。跨線重複車次會合併。此示範不附第三方即時資料，重新部署或再利用前請確認來源條款。
 - 路網以 [OpenFreeMap](https://openfreemap.org/) 的 OpenStreetMap 鐵路向量資料與站點近似連接。路網資料 © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)，依 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) 提供。缺少連線時用直線補足。不能據此判定實際股道、列車編組、號誌或月台。3D 使用程序化車廂、建築及簡化鐵道，不含實車精密模型或真實駕駛室。
 - 沙盒採秒級簡化物理、區間占用、月台預約及乘客群組需求估計。調度優先分數與 AI 公司定時發車用於情境比較，未作正式聯鎖或營運最佳化驗證。

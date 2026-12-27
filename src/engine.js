@@ -1,3 +1,4 @@
+import { profiles, inferCalls } from './quantized.js'
 import { applyBias } from './precision.js'
 import { predictNext } from './model.js'
 export const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
@@ -16,7 +17,7 @@ export function geometry(net) {
     ;(adj[a] ??= []).push({ b, path, len })
     ;(adj[b] ??= []).push({ b: a, path: path.slice().reverse(), len })
   }
-  return function route(a, b, coast = false) {
+  function route(a, b, coast = false) {
     const key = [a, b, coast].join()
     if (cache.has(key)) return cache.get(key)
     const queue = new Map([[a, 0]]),
@@ -57,6 +58,13 @@ export function geometry(net) {
     cache.set(key, path)
     return path
   }
+  route.transfers = new Map()
+  for (const [a, b] of Object.entries(net.transfers || {})) {
+    if (!net.stops[a] || !net.stops[b]) continue
+    route.transfers.set(a, b)
+    route.transfers.set(b, a)
+  }
+  return route
 }
 export function point(path, d) {
   const { points, arc, len } = path
@@ -68,15 +76,35 @@ export function point(path, d) {
   return points[i].map((x, j) => points[i - 1][j] + (x - points[i - 1][j]) * f)
 }
 export function buildTrips(data, jp, net, route, core) {
-  return applyBias(rawTrips(data, jp, net, route, core), data.bias)
+  return applyBias(rawTrips(data, jp, net, route, core), data.bias).concat(jp ? [] : data.metro || [])
 }
 function rawTrips(data, jp, net, route, core) {
   const rows = data.snap?.rows || data.snap?.prior || [],
     byId = new Map(rows.map((t) => [t.id, t]))
   if (!jp) {
+    const refs = profiles(data.trains)
     const service = data.trains.map((t) => {
       const live = byId.get(t.id),
         delay = clamp(+live?.delay || 0, 0, 240)
+      const state = data.delayState?.[t.id]
+      if (
+        state &&
+        data.when >= state.at &&
+        data.when - state.at < 5400000 &&
+        t.calls[state.index]?.[0] === state.station &&
+        (!live?.station || (live.station === state.station && live.delay === state.minute))
+      ) {
+        const { calls, bounds } = inferCalls(t, state, refs, core, data.when)
+        return {
+          ...t,
+          calls,
+          bounds,
+          quantized: { n: state.count, minute: state.minute, station: state.station },
+          delay: Math.round(state.center / 60),
+          observed: live?.station,
+          cars: t.kind === '新自強' ? 12 : 8,
+        }
+      }
       const calls = t.calls.map(([s, a, d]) => [s, a + Math.round(delay * 60), d + Math.round(delay * 60)])
       for (let i = 1; i < calls.length; i++) {
         const [s, a, d] = calls[i],
@@ -213,6 +241,7 @@ export function plans(trains, from, to, now, route, core, walk = 300) {
                   id: t.id,
                   kind: t.kind,
                   origin,
+                  walkFrom: prev.legs.length && prev.legs.at(-1).s !== origin ? prev.legs.at(-1).s : null,
                   s,
                   start,
                   arr,
@@ -229,7 +258,11 @@ export function plans(trains, from, to, now, route, core, walk = 300) {
             if (!next.has(s) || next.get(s).arrival > arr) next.set(s, item)
           }
         }
-        const prev = state.get(s)
+        const other = route.transfers?.get(s)
+        const candidates = [state.get(s), round && other ? state.get(other) : null]
+          .filter(Boolean)
+          .sort((a, b) => a.arrival - b.arrival)
+        const prev = candidates.find((v) => !v.legs.some((l) => l.id === t.id))
         if (
           !boarded &&
           prev &&
@@ -267,6 +300,7 @@ export function propagate(service, baseline, core, since = 0) {
         for (let j = i + 1; j < t.calls.length; j++) {
           t.calls[j][1] += hold
           t.calls[j][2] += hold
+          if (t.bounds) t.bounds[j] = t.bounds[j].map((x) => x + hold)
         }
         t.constraint = { leader: prev.id, seconds: (t.constraint?.seconds || 0) + hold }
       }

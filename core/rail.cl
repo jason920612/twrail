@@ -121,3 +121,26 @@ intent Bias<i64>(offset:-180..180, residual:-86400..86400) -> -180..180 {
 fn bias implements Bias {
     return [offset, residual] = offset*4+residual>900 ? 180 : offset*4+residual< -900 ? -180 : (offset*4+residual)/5;
 }
+
+// One minute index may come from truncation or nearest-minute rounding.
+// Relative likelihood for a candidate true second, in integer weights.
+intent MinuteWeight<i64>(delta:-60..60, truncateWeight:0..1000) -> 0..2000 {
+    uses [];
+    ensures result == ((delta>=0 && delta<60 ? truncateWeight : 0) +
+        (delta>= -30 && delta<30 ? 1000-truncateWeight : 0));
+}
+fn minuteWeight implements MinuteWeight {
+    return [delta, truncateWeight] = (delta>=0 && delta<60 ? truncateWeight : 0) +
+        (delta>= -30 && delta<30 ? 1000-truncateWeight : 0);
+}
+
+// Available runtime does not imply that all of it can be recovered.
+intent Recovery<i64>(late:0..86400, scheduled:0..86400, usual:0..86400, dwell:0..86400) -> 0..86400 {
+    uses [];
+    ensures result == (late < ((scheduled>usual ? scheduled-usual : 0) + (dwell>30 ? dwell-30 : 0))/3 ?
+        late : ((scheduled>usual ? scheduled-usual : 0) + (dwell>30 ? dwell-30 : 0))/3);
+}
+fn recovery implements Recovery {
+    let slack [scheduled, usual, dwell] = ((scheduled>usual ? scheduled-usual : 0) + (dwell>30 ? dwell-30 : 0))/3;
+    return [late, slack] = late < slack ? late : slack;
+}

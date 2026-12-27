@@ -1,3 +1,13 @@
+import {
+  blankFilter,
+  updateFilter,
+  distinctReports,
+  advance,
+  profiles,
+  selectDelay,
+  strategy,
+} from '../src/quantized.js'
+import { blankMetro, ingestMetro, metroTrips, metroStats } from '../src/metro.js'
 import { newAudit, lockPredictions, evaluate, summary } from '../src/precision.js'
 import { buildTrips, geometry } from '../src/engine.js'
 import { jpId, corridors } from '../src/japan.js'
@@ -151,12 +161,14 @@ async function requestTDX() {
   ).json()
   return {
     at: Date.parse(data.UpdateTime),
-    rows: data.TrainLiveBoards.map((t) => ({
-      id: t.TrainNo,
-      kind: 'TRA',
-      station: t.StationID,
-      delay: t.DelayTime || 0,
-    })),
+    rows: distinctReports(
+      data.TrainLiveBoards.map((t) => ({
+        id: t.TrainNo,
+        kind: 'TRA',
+        station: t.StationID,
+        delay: t.DelayTime || 0,
+      })),
+    ),
   }
 }
 async function japan() {
@@ -230,8 +242,27 @@ const audits = {
   tw: read('local/precision-tw.json', newAudit()),
   jp: read('local/precision-jp.json', newAudit()),
 }
+let cacheDay, cacheFilter
+function secondsState(day, trains, when) {
+  const file = 'local/tw' + day + '.jsonl'
+  if (!fs.existsSync(file)) return {}
+  const historical = when < Date.now() - 90000
+  const key = day + ':' + fs.statSync(file).size
+  if (!historical && cacheDay === key) return cacheFilter
+  const filter = blankFilter()
+  for (const line of fs.readFileSync(file, 'utf8').trim().split('\n')) {
+    const snap = JSON.parse(line)
+    if (snap.at <= when) updateFilter(filter, trains, snap, rail)
+  }
+  if (!historical) {
+    cacheDay = key
+    cacheFilter = filter
+  }
+  return filter
+}
 function recentTW(snap, when) {
   if (!snap?.at) return snap
+  snap = { ...snap, rows: distinctReports(snap.rows) }
   if (date(snap.at) !== date(when)) return
   if (when - snap.at <= 300000) return snap
   return {
@@ -268,12 +299,60 @@ async function auditPredictions(region) {
       bias: audit.bias,
       trains: jp ? [] : await schedule(day),
     }
+    if (!jp) {
+      data.delayState = secondsState(day, data.trains, now).trains
+      data.when = now
+    }
     const trains = buildTrips(data, jp, network, route, rail)
     lockPredictions(audit, trains, Date.now(), midnight, day)
   }
   save('local/precision-' + region + '.json', audit)
 }
+
+const metro = read('local/metro.json', blankMetro())
+let metroBusy,
+  metroIssue = ''
+async function refreshMetro() {
+  if (metroBusy) return metroBusy
+  metroBusy = (async () => {
+    try {
+      const rows = await (
+        await get('https://tcgmetro.blob.core.windows.net/stationnames/stations.json')
+      ).json()
+      const now = Date.now(),
+        last = metro.at
+      ingestMetro(metro, rows, now, network, route, rail)
+      if (metro.at > last) {
+        save('local/metro.json', metro)
+        fs.appendFileSync(
+          'local/metro-' + date(now) + '.jsonl',
+          JSON.stringify({ at: now, trips: metroTrips(metro, now, route, rail) }) + '\n',
+        )
+      }
+      metroIssue = ''
+    } catch {
+      metroIssue = '暫時無法更新北捷'
+    }
+  })()
+  await metroBusy
+  metroBusy = null
+}
+function pastMetro(day, when) {
+  const file = 'local/metro-' + day + '.jsonl'
+  if (!fs.existsSync(file)) return []
+  const lines = fs.readFileSync(file, 'utf8').trim().split('\n')
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const item = JSON.parse(lines[i])
+    if (item.at <= when) return when - item.at <= 120000 ? item.trips : []
+  }
+  return []
+}
 export function setup(server) {
+  refreshMetro()
+  const metroTimer = setInterval(refreshMetro, 31000)
+  metroTimer.unref()
+  server.httpServer?.once('close', () => clearInterval(metroTimer))
+
   let risk,
     working = false
   const poll = async () => {
@@ -302,9 +381,25 @@ export function setup(server) {
       }
       if (clock < read('local/tdx-limit.json', {}).next) return
       save('local/budget.json', { day, used: ++risk.used, next: clock + 300000 })
+      const scheduleNow = await schedule(day)
+      const before = secondsState(day, scheduleNow, clock)
+      const refs = profiles(scheduleNow)
       await update('tw')
       if (latest.tw?.at > (state.at || 0)) {
-        const updated = record(state, latest.tw, risk)
+        const estimates = {}
+        for (const row of latest.tw.rows) {
+          const prior = before.trains?.[row.id]
+          if (!prior) continue
+          const t = scheduleNow.find((t) => t.id === row.id)
+          const i = t?.calls.findIndex(([s]) => s === row.station)
+          if (i >= prior.index)
+            estimates[row.id] = selectDelay(
+              advance(t, prior, i, refs, rail).center,
+              prior.minute,
+              prior.method,
+            )
+        }
+        const updated = record(state, latest.tw, risk, estimates)
         save('local/risk.json', updated)
         risk = { ...risk, ...assess(updated, Date.now(), model, rail, summary(audits.tw, clock)) }
       }
@@ -359,10 +454,18 @@ export function setup(server) {
         trains: [],
       }
       if (!jp) {
+        await metroBusy
+        result.metro =
+          when < Date.now() - 90000 ? pastMetro(day, when) : metroTrips(metro, when, route, rail)
+        result.metroStats = { ...metroStats(metro), issue: metroIssue }
         const [today, yesterday] = await Promise.all([
           schedule(day),
           schedule(date(when - 86400000)).catch(() => []),
         ])
+        result.when = when
+        const filter = secondsState(day, today, when)
+        result.delayState = filter.trains
+        result.intervalScore = { ...filter.losses, method: strategy(filter.losses) }
         result.trains = [
           ...today,
           ...yesterday

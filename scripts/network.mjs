@@ -1,3 +1,4 @@
+import { metroNetwork } from './metro-network.mjs'
 import { jpId, centers, corridors } from '../src/japan.js'
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
 import { VectorTile } from '@mapbox/vector-tile'
@@ -72,145 +73,158 @@ for (const [key, coords] of Object.entries(centers)) {
 }
 const stops = Object.fromEntries([...tw, ...jp].map(([id, name, ...p]) => [id, { name, p }]))
 const dist = (a, b) => Math.hypot((a[0] - b[0]) * 100000, (a[1] - b[1]) * 111000)
-const tiles = new Set(),
-  z = 11,
-  n = 2 ** z
-for (const {
-  p: [lon, lat],
-} of Object.values(stops)) {
-  const x = ((lon + 180) / 360) * n,
-    y = ((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) * n) / 2
-  for (let i = Math.floor(x - 0.45); i <= x + 0.45; i++)
-    for (let j = Math.floor(y - 0.45); j <= y + 0.45; j++) tiles.add(i + '-' + j)
-}
-const url = (await (await fetch('https://tiles.openfreemap.org/planet')).json()).tiles[0]
-const nodes = new Map(),
-  graph = new Map()
-function point(p) {
-  const k = p.map((x) => x.toFixed(4)).join()
-  if (!nodes.has(k)) {
-    nodes.set(
-      k,
-      p.map((x) => +x.toFixed(6)),
-    )
-    graph.set(nodes.get(k), new Map())
+async function matchTracks(stops, lines, z, subway = false) {
+  const tiles = new Set(),
+    n = 2 ** z
+  for (const {
+    p: [lon, lat],
+  } of Object.values(stops)) {
+    const x = ((lon + 180) / 360) * n,
+      y = ((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) * n) / 2
+    for (let i = Math.floor(x - (subway ? 0.15 : 0.45)); i <= x + (subway ? 0.15 : 0.45); i++)
+      for (let j = Math.floor(y - (subway ? 0.15 : 0.45)); j <= y + (subway ? 0.15 : 0.45); j++)
+        tiles.add(i + '-' + j)
   }
-  return nodes.get(k)
-}
-for (const key of tiles) {
-  const [x, y] = key.split('-').map(Number),
-    file = 'local/' + key + '.pbf'
-  if (!existsSync(file)) {
-    const res = await fetch(url.replace('{z}', z).replace('{x}', x).replace('{y}', y))
-    if (!res.ok) continue
-    writeFileSync(file, new Uint8Array(await res.arrayBuffer()))
-  }
-  const layer = new VectorTile(new Pbf(readFileSync(file))).layers.transportation
-  for (let i = 0; i < (layer?.length || 0); i++) {
-    const f = layer.feature(i)
-    if (f.properties.class !== 'rail' || f.properties.subclass !== 'rail') continue
-    const g = f.toGeoJSON(x, y, z).geometry
-    for (const path of g.type === 'LineString' ? [g.coordinates] : g.coordinates) {
-      let last
-      for (const p of path) {
-        const q = point(p)
-        if (last) {
-          const orig = last,
-            m = Math.ceil(dist(last, q) / 125)
-          for (let j = 1; j < m; j++) {
-            const v = point(q.map((x, i) => orig[i] + ((x - orig[i]) * j) / m))
-            graph.get(last).set(v, dist(last, v))
-            graph.get(v).set(last, dist(last, v))
-            last = v
-          }
-          graph.get(last).set(q, dist(last, q))
-          graph.get(q).set(last, dist(last, q))
-        }
-        last = q
-      }
-    }
-  }
-}
-console.log(tiles.size, graph.size)
-const points = [...graph.keys()]
-function nearby(p, r) {
-  return points.filter((q) => Math.abs(p[0] - q[0]) < r / 100000 && dist(p, q) < r)
-}
-for (const [p, edges] of graph)
-  if (edges.size === 1)
-    for (const q of nearby(p, 140))
-      if (p !== q && !edges.has(q)) {
-        edges.set(q, dist(p, q) * 2)
-        graph.get(q).set(p, dist(p, q) * 2)
-      }
-// Use one shared rail vertex for arriving and departing trains, keeping
-// station entrances separately so the geometry does not turn towards a doorway.
-for (const stop of Object.values(stops)) {
-  const closest = nearby(stop.p, 420).sort((p, q) => dist(stop.p, p) - dist(stop.p, q))[0]
-  if (closest) {
-    stop.entrance = stop.p
-    stop.p = closest
-  }
-}
-function smooth(points) {
-  const result = [points[0]]
-  for (let i = 1; i < points.length - 1; i++) {
-    const a = points[i - 1],
-      b = points[i],
-      c = points[i + 1]
-    const l = dist(a, b),
-      r = dist(b, c),
-      radius = Math.min(48, l * 0.45, r * 0.45)
-    if (radius < 2 || dist(a, c) > 0.9998 * (l + r)) {
-      result.push(b)
-      continue
-    }
-    const start = b.map((v, k) => v + ((a[k] - v) * radius) / l)
-    const end = b.map((v, k) => v + ((c[k] - v) * radius) / r)
-    for (let j = 0; j <= 6; j++) {
-      const t = j / 6
-      result.push(
-        b.map((v, k) => +(start[k] * (1 - t) ** 2 + 2 * (1 - t) * t * v + end[k] * t ** 2).toFixed(6)),
+  const url = (await (await fetch('https://tiles.openfreemap.org/planet')).json()).tiles[0]
+  const nodes = new Map(),
+    graph = new Map()
+  function point(p) {
+    const k = p.map((x) => x.toFixed(4)).join()
+    if (!nodes.has(k)) {
+      nodes.set(
+        k,
+        p.map((x) => +x.toFixed(6)),
       )
+      graph.set(nodes.get(k), new Map())
+    }
+    return nodes.get(k)
+  }
+  for (const key of tiles) {
+    const [x, y] = key.split('-').map(Number),
+      file = 'local/' + (subway ? 'metro-' : '') + key + '.pbf'
+    if (!existsSync(file)) {
+      const res = await fetch(url.replace('{z}', z).replace('{x}', x).replace('{y}', y))
+      if (!res.ok) continue
+      writeFileSync(file, new Uint8Array(await res.arrayBuffer()))
+    }
+    const layer = new VectorTile(new Pbf(readFileSync(file))).layers.transportation
+    for (let i = 0; i < (layer?.length || 0); i++) {
+      const f = layer.feature(i)
+      if (
+        subway
+          ? !['subway', 'light_rail'].includes(f.properties.subclass)
+          : f.properties.class !== 'rail' || f.properties.subclass !== 'rail'
+      )
+        continue
+      const g = f.toGeoJSON(x, y, z).geometry
+      for (const path of g.type === 'LineString' ? [g.coordinates] : g.coordinates) {
+        let last
+        for (const p of path) {
+          const q = point(p)
+          if (last) {
+            const orig = last,
+              m = Math.ceil(dist(last, q) / 125)
+            for (let j = 1; j < m; j++) {
+              const v = point(q.map((x, i) => orig[i] + ((x - orig[i]) * j) / m))
+              graph.get(last).set(v, dist(last, v))
+              graph.get(v).set(last, dist(last, v))
+              last = v
+            }
+            graph.get(last).set(q, dist(last, q))
+            graph.get(q).set(last, dist(last, q))
+          }
+          last = q
+        }
+      }
     }
   }
-  result.push(points.at(-1))
-  return result
-}
-function path(a, b, radius = 20) {
-  const todo = new Map(),
-    done = new Set(),
-    prev = new Map()
-  for (const p of nearby(a, 550)) todo.set(p, dist(p, a) * 2)
-  while (todo.size) {
-    let best = Infinity,
-      p
-    for (const [q, d] of todo)
-      if (d < best) {
-        best = d
-        p = q
-      }
-    if (best > dist(a, b) * 2 + 1400) break
-    if (dist(p, b) < radius) {
-      const out = [b]
-      while (p) {
-        out.unshift(p)
-        p = prev.get(p)
-      }
-      return smooth([a, ...out].filter((q, i, arr) => !i || dist(q, arr[i - 1]) > 0.5))
-    }
-    done.add(p)
-    todo.delete(p)
-    for (const [q, d] of graph.get(p))
-      if (!done.has(q) && best + d < (todo.get(q) ?? Infinity)) {
-        todo.set(q, best + d)
-        prev.set(q, p)
-      }
+  console.log(tiles.size, graph.size)
+  const points = [...graph.keys()]
+  function nearby(p, r) {
+    return points.filter((q) => Math.abs(p[0] - q[0]) < r / 100000 && dist(p, q) < r)
   }
-  return radius === 20 ? path(a, b, 450) : [a, b]
+  for (const [p, edges] of graph)
+    if (edges.size === 1)
+      for (const q of nearby(p, 140))
+        if (p !== q && !edges.has(q)) {
+          edges.set(q, dist(p, q) * 2)
+          graph.get(q).set(p, dist(p, q) * 2)
+        }
+  // Use one shared rail vertex for arriving and departing trains, keeping
+  // station entrances separately so the geometry does not turn towards a doorway.
+  for (const stop of Object.values(stops)) {
+    const closest = nearby(stop.p, 420).sort((p, q) => dist(stop.p, p) - dist(stop.p, q))[0]
+    if (closest) {
+      stop.entrance = stop.p
+      stop.p = closest
+    }
+  }
+  function smooth(points) {
+    const result = [points[0]]
+    for (let i = 1; i < points.length - 1; i++) {
+      const a = points[i - 1],
+        b = points[i],
+        c = points[i + 1]
+      const l = dist(a, b),
+        r = dist(b, c),
+        radius = Math.min(48, l * 0.45, r * 0.45)
+      if (radius < 2 || dist(a, c) > 0.9998 * (l + r)) {
+        result.push(b)
+        continue
+      }
+      const start = b.map((v, k) => v + ((a[k] - v) * radius) / l)
+      const end = b.map((v, k) => v + ((c[k] - v) * radius) / r)
+      for (let j = 0; j <= 6; j++) {
+        const t = j / 6
+        result.push(
+          b.map((v, k) => +(start[k] * (1 - t) ** 2 + 2 * (1 - t) * t * v + end[k] * t ** 2).toFixed(6)),
+        )
+      }
+    }
+    result.push(points.at(-1))
+    return result
+  }
+  function path(a, b, radius = 20) {
+    const todo = new Map(),
+      done = new Set(),
+      prev = new Map()
+    for (const p of nearby(a, 550)) todo.set(p, dist(p, a) * 2)
+    while (todo.size) {
+      let best = Infinity,
+        p
+      for (const [q, d] of todo)
+        if (d < best) {
+          best = d
+          p = q
+        }
+      if (best > dist(a, b) * 2 + 1400) break
+      if (dist(p, b) < radius) {
+        const out = [b]
+        while (p) {
+          out.unshift(p)
+          p = prev.get(p)
+        }
+        return smooth([a, ...out].filter((q, i, arr) => !i || dist(q, arr[i - 1]) > 0.5))
+      }
+      done.add(p)
+      todo.delete(p)
+      for (const [q, d] of graph.get(p))
+        if (!done.has(q) && best + d < (todo.get(q) ?? Infinity)) {
+          todo.set(q, best + d)
+          prev.set(q, p)
+        }
+    }
+    return radius === 20 ? path(a, b, 450) : [a, b]
+  }
+  const edges = {}
+  for (const line of Object.values(lines))
+    line.slice(1).forEach((id, i) => (edges[line[i] + '-' + id] = path(stops[line[i]].p, stops[id].p)))
+  console.log('straight', Object.values(edges).filter((p) => p.length === 2).length)
+  return edges
 }
-const edges = {}
-for (const line of Object.values(lines))
-  line.slice(1).forEach((id, i) => (edges[line[i] + '-' + id] = path(stops[line[i]].p, stops[id].p)))
-console.log('straight', Object.values(edges).filter((p) => p.length === 2).length)
-writeFileSync('public/network.json', JSON.stringify({ stops, lines, edges }))
+const edges = await matchTracks(stops, lines, 11)
+const metro = await metroNetwork()
+Object.assign(edges, await matchTracks(metro.stops, metro.lines, 14, true))
+Object.assign(stops, metro.stops)
+Object.assign(lines, metro.lines)
+writeFileSync('public/network.json', JSON.stringify({ stops, lines, edges, transfers: metro.transfers }))

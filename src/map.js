@@ -1,15 +1,18 @@
+import { services } from './metro.js'
 import maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import * as THREE from 'three'
 import { distance } from './engine.js'
 export const color = (t) =>
-  t.kind.startsWith('區') || t.kind === '普通'
-    ? '#55ddff'
-    : t.kind === '莒光' || t.kind === '快速'
-      ? '#ffbd64'
-      : t.kind === '沙盒'
-        ? '#bb96ff'
-        : '#ff795e'
+  t.color
+    ? t.color
+    : t.kind.startsWith('區') || t.kind === '普通'
+      ? '#55ddff'
+      : t.kind === '莒光' || t.kind === '快速'
+        ? '#ffbd64'
+        : t.kind === '沙盒'
+          ? '#bb96ff'
+          : '#ff795e'
 const geo = (features) => ({ type: 'FeatureCollection', features })
 const feature = (type, coordinates, properties = {}) => ({
   type: 'Feature',
@@ -95,7 +98,7 @@ export function createMap(click) {
           id: 'track',
           type: 'line',
           source: 'rails',
-          paint: { 'line-color': '#4bdac1', 'line-width': lerp(9, 1.4, 5) },
+          paint: { 'line-color': ['coalesce', ['get', 'color'], '#4bdac1'], 'line-width': lerp(9, 1.4, 5) },
         },
         {
           id: 'journey',
@@ -147,7 +150,18 @@ export function createMap(click) {
   const markers = new Map()
   function update() {
     if (!ready || !net) return
-    map.getSource('rails').setData(geo(Object.values(net.edges).map((p) => feature('LineString', p))))
+    const colors = {}
+    for (const [name, ids] of Object.entries(net.lines))
+      if (services[name]) ids.slice(1).forEach((s, i) => (colors[ids[i] + '-' + s] = services[name][1]))
+    map
+      .getSource('rails')
+      .setData(
+        geo(
+          Object.entries(net.edges).map(([key, p]) =>
+            feature('LineString', p, { color: colors[key] || '#4bdac1' }),
+          ),
+        ),
+      )
     map
       .getSource('stops')
       .setData(geo(Object.entries(net.stops).map(([id, { p, name }]) => feature('Point', p, { id, name }))))
@@ -171,7 +185,11 @@ export function createMap(click) {
       bounds = map.getBounds()
     layer.poses = poses.filter((v) => bounds.contains(v.p))
     layer.focus = focus
-    for (const v of layer.poses) {
+    const reserved = []
+    for (const v of [...layer.poses].sort(
+      (a, b) =>
+        Number(b.t.id === focus) - Number(a.t.id === focus) || Number(!!a.t.metro) - Number(!!b.t.metro),
+    )) {
       const { t, p, bearing } = v
       if ((z >= 16.5 && !layer.flat && t.id !== focus) || follow === 'cab' || follow === 'window') continue
       active.add(t.id)
@@ -190,10 +208,14 @@ export function createMap(click) {
         markers.set(t.id, marker)
       }
       const el = marker.getElement()
+      const pxy = map.project(p)
+      const overlap =
+        t.id !== focus && reserved.some((q) => Math.abs(q.x - pxy.x) < 76 && Math.abs(q.y - pxy.y) < 25)
+      if (!overlap) reserved.push(pxy)
       el.className =
         'train' +
         (focus === t.id ? ' picked' : '') +
-        (z < 10 ? ' mini' : '') +
+        ((z < 10 || overlap) && t.id !== focus ? ' mini' : '') +
         (z > 16 && !layer.flat ? ' high' : '')
       el.style.setProperty('--t', color(t))
       el.firstChild.style.transform = 'rotate(' + (bearing - map.getBearing()) + 'deg)'

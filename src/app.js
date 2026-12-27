@@ -195,7 +195,7 @@ function choose(k, v) {
     k,
     Object.keys(net.stops)
       .filter(belongs)
-      .map((s) => [s, net.stops[s].name]),
+      .map((s) => [s, (net.stops[s].metro ? '捷運 · ' : '') + net.stops[s].name]),
     v,
   )
 }
@@ -247,6 +247,12 @@ async function load() {
     if (tab === 1 && planHTML) plan()
     else if (!tab && $('#query')) {
       title()
+      const f = $('#filter')
+      if (f)
+        f.innerHTML = ['所有車種', ...new Set(trips.map((t) => t.kind)), ...(filter ? [filter] : [])]
+          .filter((x, i, a) => a.indexOf(x) === i)
+          .map((x) => opt(x, x, filter))
+          .join('')
       radarList()
     } else if (tab !== 1 || !$('#panel').children.length) render()
     if (selected) detail()
@@ -327,7 +333,9 @@ function render() {
       ) +
       btn('plan', ico(Search) + '搜尋班次', 'full primary') +
       '<p>' +
-      (jp ? 'JR 西日本依當前區間推演，停靠與時間僅供模擬。' : '使用當前時間及當日班表，最多轉乘兩次。') +
+      (jp
+        ? 'JR 西日本依當前區間推演，停靠與時間僅供模擬。'
+        : '使用當前時間及當日班表，北捷依近期進站資料推演，最多轉乘兩次。') +
       ' 票價為距離試算，轉乘指標為時間餘裕估計。</p><div id="plans">' +
       planHTML +
       '</div>'
@@ -386,6 +394,8 @@ function render() {
     const m = w ? w.model : data.model
     el.innerHTML =
       precisionCard() +
+      intervalCard() +
+      metroCard() +
       riskCard() +
       card(
         stats(stat('模型版本', 'v' + m.version), stat('觀測樣本', m.samples)) +
@@ -424,6 +434,7 @@ function render() {
   if (tab === 6)
     el.innerHTML =
       riskCard() +
+      metroCard() +
       card(
         '<h3>' +
           (jp ? 'JR 西日本 · 關西四線' : '國營臺灣鐵路') +
@@ -449,11 +460,12 @@ function matches(v) {
     q = query.trim().toLowerCase().replaceAll('台', '臺')
   return (
     (!filter || t.kind === filter) &&
-    (!line || net.lines[line]?.includes(v.a) || net.lines[line]?.includes(v.b)) &&
+    (!line ||
+      (t.line ? t.line === line : net.lines[line]?.includes(v.a) || net.lines[line]?.includes(v.b))) &&
     (!q ||
       t.id.toLowerCase().includes(q) ||
       t.kind.includes(q) ||
-      t.calls.some(([s]) => net.stops[s].name.includes(q)))
+      t.calls.some(([s]) => net.stops[s].name.replaceAll('台', '臺').includes(q)))
   )
 }
 function radarList() {
@@ -503,6 +515,7 @@ function plan() {
             r.legs
               .map(
                 (l) =>
+                  (l.walkFrom ? '<p>步行轉乘 ' + name(l.walkFrom) + ' → ' + name(l.origin) + '</p>' : '') +
                   '<div class="path">' +
                   esc(l.kind) +
                   ' ' +
@@ -553,11 +566,20 @@ function detail() {
       btn('follow', '自由', '', ''),
     ) +
     '<p>' +
-    (w || jp || t.observed ? source() : data?.snap?.prior ? '模型推估' : '班表推估') +
+    (t.metro && !w
+      ? '北捷進站推算 · 暫編識別碼'
+      : w || jp || t.observed
+        ? source()
+        : data?.snap?.prior
+          ? '模型推估'
+          : '班表推估') +
     ' · ' +
     t.cars +
     ' 節示意編組' +
     (t.observed ? ' · 觀測 ' + name(t.observed) : '') +
+    (!w && t.quantized
+      ? '<br>分鐘回報 ' + t.quantized.n + ' 筆 · 最近延誤 ' + t.quantized.minute + ' 分'
+      : '') +
     (t.prediction
       ? '<br>推測下一個回報站 ' +
         name(t.prediction.station) +
@@ -597,6 +619,7 @@ function telemetry() {
   }
   $('#telemetry').innerHTML =
     stats(stat('推估 km/h', Math.round(v.speed * 3.6)), stat('推估到站', hh(v.t.calls[v.i + 1][1]))) +
+    (!w && v.t.bounds ? '<p>推估範圍 ' + v.t.bounds[v.i + 1].map(hh).join(' – ') + '</p>' : '') +
     (w
       ? '<small>載客 ' +
         w.cars[selected].people +
@@ -1083,7 +1106,7 @@ async function init() {
   }, 125)
   setInterval(() => {
     if (live && !w) load()
-  }, 61000)
+  }, 31000)
 }
 init().catch((e) => {
   console.error(e)
@@ -1118,5 +1141,33 @@ function precisionCard() {
       group('等待到站 / 缺實測', p.pending + ' / ' + p.overdue) +
       (p.n ? group('第 95 百分位 / 最大誤差', p.p95 / 1000 + ' / ' + p.max / 1000 + ' 秒') : '') +
       '<p>預測於預估到站前 1 至 5 分鐘鎖定。只有獨立秒級到站紀錄才列入評分。模型推估可能超過 15 秒。</p>',
+  )
+}
+
+function metroCard() {
+  const m = data?.metroStats
+  if (!m || w || jp) return ''
+  return card(
+    '<h3>台北捷運 · 進站推估</h3>' +
+      group('近期推算列車', (data.metro?.length || 0) + ' 班') +
+      group('來源更新', m.at ? hh(localTime(m.at, false)) : '等待資料') +
+      group('相鄰回報偏差 ≤ 15 秒', m.count ? m.hits + ' / ' + m.count : '收集中') +
+      '<p>' +
+      esc(m.issue) +
+      ' 北捷無公開車次編號，採方向與站序配對。此處只比較資料更新時間，無法驗證實際到站。</p>',
+  )
+}
+
+function intervalCard() {
+  const m = data.intervalScore
+  if (jp || w || !m?.n) return ''
+  const avg = (x) => (x / m.n).toFixed(1) + ' 秒'
+  return card(
+    '<h3>分鐘資料推算</h3>' +
+      group('跨站比較', m.n + ' 筆') +
+      group('沿用誤點 · 區間外偏差', avg(m.carry)) +
+      group('時間模型 · 區間外偏差', avg(m.filtered)) +
+      group('當前策略', { carry: '沿用誤點', filter: '區間推估', blend: '混合估計' }[m.method]) +
+      '<p>計算預測落在下次回報可能範圍外的秒數。落在範圍內記為零，不代表實際誤差為零。</p>',
   )
 }

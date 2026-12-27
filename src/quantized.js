@@ -1,0 +1,153 @@
+// Bayes update over seconds. Bin semantics must be explicit: timestamp
+// truncation is known for masked benchmarks, unknown for TDX delay reports.
+export function condition(minute, prior, core, truncateWeight = 500, nonnegative = true) {
+  const base = minute * 60,
+    grid = []
+  let total = 0
+  for (let delta = -30; delta < 60; delta++) {
+    const x = base + delta
+    if (nonnegative && x < 0) continue
+    let weight = core.minuteWeight(delta, truncateWeight)
+    if (!weight) continue
+    if (prior) {
+      const z = (x - prior.center) / Math.max(1, prior.sigma)
+      // A small contamination component permits sudden operational changes.
+      weight *= 0.02 + 0.98 * Math.exp(-0.5 * z * z)
+    }
+    if (nonnegative && minute === 0 && x === 0) weight *= 60
+    total += weight
+    grid.push([x, weight])
+  }
+  if (!total) throw Error('No possible seconds in observation')
+  const quantile = (q) => {
+    let sum = 0
+    for (const [x, w] of grid) if ((sum += w) >= total * q) return x
+    return grid.at(-1)[0]
+  }
+  const center = quantile(0.5)
+  return {
+    center,
+    low: quantile(0.05),
+    high: quantile(0.95),
+    sigma: Math.sqrt(grid.reduce((s, [x, w]) => s + w * (x - center) ** 2, 0) / total),
+  }
+}
+export function profiles(trips) {
+  const samples = new Map()
+  for (const t of trips)
+    for (let i = 1; i < t.calls.length; i++) {
+      const [a, , dep] = t.calls[i - 1],
+        [b, arr] = t.calls[i]
+      const key = [t.kind, a, b].join('|')
+      if (arr <= dep || arr - dep > 14400) continue
+      if (!samples.has(key)) samples.set(key, [])
+      samples.get(key).push(arr - dep)
+    }
+  const refs = new Map()
+  for (const [k, arr] of samples)
+    if (arr.length >= 5) refs.set(k, arr.sort((a, b) => a - b)[Math.floor(arr.length * 0.25)])
+  return refs
+}
+export function advance(t, state, index, refs, core) {
+  let delay = state.center,
+    spread = state.sigma
+  for (let j = state.index + 1; j <= index; j++) {
+    const [a, arr, dep] = t.calls[j - 1],
+      [b, end] = t.calls[j]
+    const duration = Math.min(86400, Math.max(0, end - dep))
+    const typical = refs.get([t.kind, a, b].join('|')) ?? duration
+    const dwell = Math.min(180, Math.max(0, dep - arr))
+    delay -= core.recovery(Math.min(86400, delay), duration, Math.max(typical, duration - 60), dwell)
+    spread = Math.hypot(spread, Math.sqrt(duration * 0.85 + 36))
+  }
+  return { center: delay, sigma: spread }
+}
+// Minimum disagreement compatible with either published-minute convention.
+// A zero score means compatible, not correct to within any particular second.
+export function gap(seconds, minute) {
+  const dx = seconds - minute * 60
+  return Math.max(0, -30 - dx, dx - 60)
+}
+export function strategy(stats) {
+  if (!stats || stats.n < 20) return 'blend'
+  return stats.filtered < stats.carry ? 'filter' : 'carry'
+}
+export function selectDelay(filtered, minute, method) {
+  const baseline = minute * 60
+  return method === 'carry'
+    ? baseline
+    : method === 'filter'
+      ? filtered
+      : Math.round((baseline + filtered) / 2)
+}
+export function distinctReports(rows) {
+  const byId = new Map()
+  for (const row of rows) {
+    if (!byId.has(row.id)) {
+      byId.set(row.id, row)
+      continue
+    }
+    const a = byId.get(row.id)
+    if (a && (a.station !== row.station || a.delay !== row.delay)) byId.set(row.id, null)
+  }
+  return [...byId.values()].filter(Boolean)
+}
+export function updateFilter(filter, trips, snap, core) {
+  if (!snap?.at || filter.at >= snap.at) return
+  const refs = profiles(trips),
+    byId = new Map(trips.map((t) => [t.id, t]))
+  const losses = (filter.losses ??= { n: 0, carry: 0, filtered: 0, selected: 0 })
+  const method = strategy(losses)
+  const tod = (snap.at / 1000 + 28800) % 86400
+  for (const row of distinctReports(snap.rows)) {
+    const t = byId.get(row.id)
+    if (!t || !Number.isInteger(row.delay) || row.delay < 0 || row.delay > 240) continue
+    const index = t.calls.findIndex(([s]) => s === row.station)
+    if (index < 0) continue
+    const [s, arr, dep] = t.calls[index]
+    if (tod < arr + row.delay * 60 - 180 || tod > dep + row.delay * 60 + 1800) continue
+    const old = filter.trains[row.id]
+    if (old && old.index === index && old.minute === row.delay) continue
+    if (old && index < old.index) continue
+    let prior = null
+    if (old && snap.at - old.at < 5400000) {
+      prior = advance(t, old, index, refs, core)
+      if (index > old.index && Math.abs(tod - arr - row.delay * 60) <= 900) {
+        losses.n++
+        losses.carry += gap(old.minute * 60, row.delay)
+        losses.filtered += gap(prior.center, row.delay)
+        losses.selected += gap(selectDelay(prior.center, old.minute, method), row.delay)
+      }
+      prior.sigma = Math.hypot(prior.sigma, Math.sqrt((snap.at - old.at) / 1000) * 0.6)
+    }
+    const posterior = condition(row.delay, prior, core)
+    filter.trains[row.id] = {
+      ...posterior,
+      index,
+      station: s,
+      minute: row.delay,
+      at: snap.at,
+      count: (old?.count || 0) + 1,
+    }
+  }
+  filter.at = snap.at
+  for (const state of Object.values(filter.trains)) state.method = strategy(losses)
+}
+export const blankFilter = () => ({ at: 0, trains: {} })
+export function inferCalls(t, state, refs, core, now) {
+  const calls = [],
+    bounds = []
+  let est = state
+  for (let i = 0; i < t.calls.length; i++) {
+    const [s, a, d] = t.calls[i]
+    if (i > state.index) est = advance(t, { ...est, index: i - 1 }, i, refs, core)
+    const age = Math.max(0, (now - state.at) / 1000)
+    const width = Math.ceil(1.645 * Math.hypot(est.sigma, Math.sqrt(age) * 0.55))
+    const lo = i === state.index ? Math.min(state.low, est.center - width) : est.center - width
+    const hi = i === state.index ? Math.max(state.high, est.center + width) : est.center + width
+    const selected = selectDelay(est.center, state.minute, state.method)
+    bounds.push([Math.max(0, Math.min(selected - width, lo)) + a, Math.max(selected + width, hi) + a])
+    calls.push([s, a + selected, d + selected])
+  }
+  return { calls, bounds }
+}
