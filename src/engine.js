@@ -49,7 +49,7 @@ export function point(path,d){
  return points[i].map((x,j)=>points[i-1][j]+(x-points[i-1][j])*f)
 }
 export function buildTrips(data,jp,net,route,core){
- const rows=data.snap?.rows||[],byId=new Map(rows.map(t=>[t.id,t]))
+ const rows=data.snap?.rows||data.snap?.prior||[],byId=new Map(rows.map(t=>[t.id,t]))
  if(!jp)return data.trains.map(t=>{
   const live=byId.get(t.id),delay=clamp(+live?.delay||0,0,240)
   const calls=t.calls.map(([s,a,d])=>[s,a+delay*60,d+delay*60])

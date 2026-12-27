@@ -1,3 +1,6 @@
+import {assess,record,predicted,allowed} from '../src/risk.js'
+import {execFile} from 'node:child_process'
+import {promisify} from 'node:util'
 import fs from 'node:fs'
 import {fresh,observe} from '../src/model.js'
 fs.mkdirSync('local',{recursive:true})
@@ -38,10 +41,43 @@ export async function schedule(day){
 }
 let token,expire=0
 async function tdx(){
+ const lock='local/tdx.lock',cache='local/tdx-cache.json'
+ let fd
+ try{fd=fs.openSync(lock,'wx')}catch{
+  if(Date.now()-fs.statSync(lock).mtimeMs>120000)fs.unlinkSync(lock)
+  throw Error('同步中')
+ }
+ try{
+  const budget=read('local/tdx-limit.json',{next:0})
+  if(Date.now()<budget.next){
+   if(budget.backoff)throw Error('TDX 限流，暫停請求')
+   const snap=read(cache,null)
+   if(!snap)throw Error('等待下次同步')
+   return snap
+  }
+  save('local/tdx-limit.json',{next:Date.now()+60000})
+  try{
+   const snap=await requestTDX()
+   save(cache,snap)
+   return snap
+  }catch(e){
+   if(e.message==='HTTP 429'){
+    const backoff=Math.min(3600000,(budget.backoff||60000)*2)
+    save('local/tdx-limit.json',{next:Date.now()+backoff,backoff})
+   }
+   throw e
+  }
+ }finally{fs.closeSync(fd);fs.unlinkSync(lock)}
+}
+async function requestTDX(){
  const {TDX_CLIENT_ID,TDX_CLIENT_SECRET}=process.env
- if(!TDX_CLIENT_ID||!TDX_CLIENT_SECRET)throw Error('未設定 TDX')
+
  if(Date.now()>expire){
- const credentials=await(await get('https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token',{method:'POST',body:new URLSearchParams({grant_type:'client_credentials',client_id:TDX_CLIENT_ID,client_secret:TDX_CLIENT_SECRET})})).json()
+ let credentials
+ if(!TDX_CLIENT_ID||!TDX_CLIENT_SECRET){
+ if(process.platform!=='win32'||!fs.existsSync(process.env.LOCALAPPDATA+'/TWRAIL/tdx.xml'))throw Error('未設定 TDX')
+ try{credentials=JSON.parse((await promisify(execFile)('pwsh',['-NoProfile','-File','scripts/tdx.ps1','-Token'],{windowsHide:true})).stdout)}catch{throw Error('TDX 授權失敗')}
+ }else credentials=await(await get('https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token',{method:'POST',body:new URLSearchParams({grant_type:'client_credentials',client_id:TDX_CLIENT_ID,client_secret:TDX_CLIENT_SECRET})})).json()
  token=credentials.access_token;expire=Date.now()+(credentials.expires_in-60)*1000
  }
  const data=await(await get('https://tdx.transportdata.tw/api/basic/v3/Rail/TRA/TrainLiveBoard?$format=JSON',{headers:{Authorization:'Bearer '+token}})).json()
@@ -55,14 +91,14 @@ async function japan(){
   return {id:t.no,station:b==='####'?a:null,a,b,dir:t.direction?1:-1,kind:t.displayType.includes('快速')?'快速':'普通',delay:t.delayMinutes,cars:t.numberOfCars,dest:t.dest.text}
  }).filter(t=>ids.includes(t.a)&&(t.station||ids.includes(t.b)))}
 }
-const latest={},busy={}
+const latest={tw:read('local/tdx-cache.json',null)},busy={}
 async function update(region){
  if(busy[region])return busy[region]
  busy[region]=(async()=>{
  try{
   const snap=await(region==='jp'?japan():tdx())
   if(!snap.at||Math.abs(Date.now()-snap.at)>300000)throw Error('來源已過期')
-  if(latest[region]?.at>=snap.at)return
+  if(latest[region]?.at>=snap.at){delete latest[region].issue;return}
   observe(model,snap.rows,snap.at,rail)
   save('local/model.json',model)
   fs.appendFileSync('local/'+region+date(snap.at,region==='jp'?9:8)+'.jsonl',JSON.stringify(snap)+'\n')
@@ -72,9 +108,33 @@ async function update(region){
  await busy[region];busy[region]=null
 }
 export function setup(server){
- const poll=()=>{for(const r of ['tw','jp'])update(r)}
+ let risk,working=false
+ const poll=async()=>{
+  update('jp')
+  if(working)return
+  working=true
+  try{
+   const clock=Date.now(),day=date(clock),sec=(clock/1000+8*3600)%86400
+   const state=read('local/risk.json',{at:latest.tw?.at,delays:Object.fromEntries((latest.tw?.rows||[]).map(t=>[t.id,t.delay]))})
+   risk=assess(state,clock,model,rail)
+   const active=(await schedule(day)).filter(t=>t.calls[0][1]<=sec&&t.calls.at(-1)[2]>sec).length
+   const budget=read('local/budget.json',{})
+   risk.used=budget.day===day?budget.used:0
+   risk.active=active
+   if(!allowed(risk,budget,clock))return
+   if(!process.env.TDX_CLIENT_ID&&!fs.existsSync(process.env.LOCALAPPDATA+'/TWRAIL/tdx.xml')){risk.unavailable=true;return}
+   if(clock<read('local/tdx-limit.json',{}).next)return
+   save('local/budget.json',{day,used:++risk.used,next:clock+300000})
+   await update('tw')
+   if(latest.tw?.at> (state.at||0)){
+    const updated=record(state,latest.tw,risk)
+    save('local/risk.json',updated)
+    risk={...risk,...assess(updated,Date.now(),model,rail)}
+   }
+  }catch{if(risk)risk.unavailable=true}finally{working=false}
+ }
  poll()
- const timer=setInterval(poll,60000);timer.unref()
+ const timer=setInterval(poll,61000);timer.unref()
  server.httpServer?.once('close',()=>clearInterval(timer))
  server.middlewares.use('/api/rail',async(req,res)=>{
   res.setHeader('Content-Type','application/json')
@@ -90,8 +150,9 @@ export function setup(server){
     const p='local/'+r+day+'.jsonl'
     if(fs.existsSync(p))snap=fs.readFileSync(p,'utf8').trim().split('\n').reverse().map(x=>JSON.parse(x)).find(s=>s.at<=when&&when-s.at<300000)
    }else{await busy[r];snap=latest[r]}
-   if(snap?.at && Date.now()-snap.at>300000 && when>=Date.now()-90000)snap={issue:'來源已過期'}
-   const result={day,snap,model:{...model,last:undefined},trains:[]}
+   if(snap?.at && !jp && when-snap.at>300000)snap={issue:snap.issue||'以歷史偏差推估',last:snap.at,prior:snap.rows?.map(t=>({id:t.id,delay:predicted(t.delay,(when-snap.at)/60000)}))}
+   if(jp&&snap?.at&&Date.now()-snap.at>300000&&when>=Date.now()-90000)snap={issue:"JR 資料已過期"}
+   const result={day,risk:jp?null:risk,calibrated:latest[r]?.at,snap,model:{...model,last:undefined},trains:[]}
    if(!jp){
     const [today,yesterday]=await Promise.all([schedule(day),schedule(date(when-86400000)).catch(()=>[])])
     result.trains=[...today,...yesterday.filter(t=>t.calls.at(-1)[1]>=86400).map(t=>({...t,id:t.id+'⁻',calls:t.calls.map(([s,a,d])=>[s,a-86400,d-86400])}))]

@@ -1,0 +1,10 @@
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TWRAIL · 鐵路動態地圖</title><link rel="icon" href="data:,"></head>
+<body>
+<div id="map"></div>
+<header><div class="logo"><svg viewBox="0 0 44 38" width="43" fill="currentColor"><path d="M12 3h32l-5 8H25L11 35H1l14-24H7z"/><path d="M26 15h10l-12 20H14zM35 24l6 11H28z"/></svg>TWRAIL</div>
+<div id="switch"><button data-act="live">即時世界</button><button data-act="sandbox">沙盒世界</button></div>
+<div class="end"><select id="region" aria-label="地區"><option value="tw">台灣</option><option value="jp">日本</option></select><span id="clock"></span></div></header>
+<nav></nav><main><div id="title"></div><div id="panel"></div></main>
+<div id="tools"></div><div id="detail"></div><div id="time"></div><div id="toast" role="status"></div>
+<dialog><form method="dialog"><button class="close">✕</button></form><div id="modal"></div></dialog>
+<script type="module" src="/src/app.js"></script></body></html>
