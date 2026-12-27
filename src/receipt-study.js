@@ -175,7 +175,8 @@ function inferBatch(r, prior, core) {
   const sigma = Math.hypot(5, (stop - start) / Math.sqrt(12))
   const weight = prior ? sigma ** 2 / (sigma ** 2 + prior.sigma ** 2) : 0
   const shift = prior ? weight * Math.max(-20, Math.min(20, prior.center - center)) : 0
-  return { center: Math.round(center + shift), sigma }
+  const base = minute * 60
+  return { center: Math.max(base, Math.min(base + 59, Math.round(center + shift))), sigma }
 }
 export function batchStudy(rows, route, core) {
   const masked = batchInputs(rows, core)

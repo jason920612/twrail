@@ -1128,7 +1128,12 @@ test('Minute batches hide both clocks and preserve forecasts across restarts', (
   const path = () => ({ len: 1056 })
   const rows = [...a, ...b]
   const masked = batchInputs(rows, core)
-  assert.equal(batchInputs(a.map(r=>({...r,at:615})),core)[0].stop,60)
+  assert.equal(batchInputs(a.map((r) => ({ ...r, at: 615 })), core)[0].stop, 60)
+  const edge = receiptForecasts([
+    { ...masked[0], minute: 10, start: 0, stop: 60 },
+    { ...masked[10], minute: 11, start: 59, stop: 60 },
+  ], path, core, {}, true)
+  assert.equal(edge.get(10).current, 719)
   assert.equal(masked[0].start, 48)
   assert.equal(masked[4].stop, 19)
   assert.deepEqual(
