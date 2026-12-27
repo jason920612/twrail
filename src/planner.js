@@ -106,7 +106,11 @@ export function plans(trains, from, to, now, route, core, walk = 300, robust = f
       }
       for (const [index, [s, published, departure]] of t.calls.entries()) {
         // An inferred later JR state change cannot extend the boarding deadline.
-        const dep = index > 0 && t.stationShift > 0 ? departure - t.stationShift : departure
+        const dep = t.startForecast
+          ? Math.min(departure, t.startForecast.deadlines[index])
+          : index > 0 && t.stationShift > 0
+            ? departure - t.stationShift
+            : departure
         if (passedStop(t, t.calls[index], index)) continue
         const arr = passengerArrival(t, index)
         if (boards.length && (!t.toei || t.calls[index][5] !== 1)) {

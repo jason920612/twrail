@@ -1077,6 +1077,13 @@ function detail() {
           : '') +
         (t.quantized.passing ? '<br>沿途通過 ' + name(t.quantized.station) + ' · 不停靠' : '')
       : '') +
+    (!w && t.startForecast?.shifts[v.i + 1]
+      ? '<br>起程推估 +' +
+        t.startForecast.shifts[v.i + 1] +
+        ' 秒 · 參考當日 ' +
+        t.startForecast.n +
+        ' 班，請依表定時間上車'
+      : '') +
     (!w && t.stationShift
       ? '<br>在站至下一站校正 ' +
         (t.stationShift > 0 ? '+' : '') +
@@ -2701,7 +2708,27 @@ function intervalCard() {
         (choice.chosen[k] / choice.changed).toFixed(1) +
         ' 秒',
     )
+  const start = m.starts
   const methods =
+    (start?.n
+      ? card(
+          '<h3>台鐵 · 起程推估</h3>' +
+            group(
+              '下一批發車前預測',
+              start.active && start.seconds ? '+' + start.seconds + ' 秒' : '沿用班表',
+            ) +
+            group('發車前鎖定後核對', start.n + ' 班 · 採用 ' + start.used + ' 班') +
+            group(
+              '平均區間外偏差',
+              (start.base.gap / start.n).toFixed(1) +
+                ' → ' +
+                (start.applied.gap / start.n).toFixed(1) +
+                ' 秒',
+            ) +
+            group('超出區間逾 15 秒', start.base.miss + ' → ' + start.applied.miss + ' 班') +
+            '<p>比較班表和起程推估，按每班起程半小時內首次可核對的停靠站誤點分鐘計算。後續個別回報優先，上車時間仍依班表。</p>',
+        )
+      : '') +
     scaling +
     (choice?.n
       ? card(

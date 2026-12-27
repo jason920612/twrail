@@ -6,6 +6,7 @@ import { patternCalls } from './jr-service.js'
 import { interchanges } from './planner.js'
 export { plans } from './planner.js'
 import { profiles, inferCalls } from './quantized.js'
+import { applyStart } from './tra-start.js'
 import { scaledTraffic } from './tra-traffic.js'
 import { applyBias, biasGroup } from './precision.js'
 import { predictNext } from './model.js'
@@ -178,7 +179,15 @@ function rawTrips(data, jp, net, route, core) {
         cars: t.kind === '新自強' ? 12 : 8,
       }
     })
-    return propagate(service, data.trains, core, data.calibrated ? localTime(data.calibrated, false) : 0)
+    propagate(service, data.trains, core, data.calibrated ? localTime(data.calibrated, false) : 0)
+    // A fleet prior alone is insufficient evidence to hold another train.
+    if (data.startForecasts)
+      service.forEach((t, i) => {
+        const forecast = data.startForecasts[t.id]
+        if (forecast?.active && data.when >= forecast.available)
+          applyStart(t, data.trains[i], forecast, localTime(data.when, false))
+      })
+    return service
   }
   return rows.flatMap((t) => {
     const itinerary = japanPath(t, net)

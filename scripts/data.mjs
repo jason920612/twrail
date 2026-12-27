@@ -416,6 +416,7 @@ async function auditPredictions(region) {
     if (!jp) {
       const filter = secondsState(day, data.trains, now)
       data.delayState = filter.trains
+      data.startForecasts = filter.starts?.pending
       const issued = Date.now()
       const changed = lockMethods(points, day, data.trains, filter, latest.tw, issued, rail)
       const scaled = lockMethods(
@@ -732,6 +733,7 @@ export function setup(server) {
         result.when = when
         const filter = secondsState(day, today, when)
         result.delayState = filter.trains
+        result.startForecasts = filter.starts?.pending
         result.intervalScore = { ...filter.losses, latest: filter.latest, method: strategy(filter.losses) }
         if (liveView) {
           result.intervalScore.forward = methodSummary(points)

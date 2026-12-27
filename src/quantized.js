@@ -1,4 +1,5 @@
 import { freezeCohort, syncEvidence, scoreCohort } from './tra-sync.js'
+import { updateStarts } from './tra-start.js'
 import {
   trafficAhead,
   trafficDelay,
@@ -235,7 +236,8 @@ export function updateFilter(filter, trips, snap, core, route) {
     better: 0,
     worse: 0,
   })
-  for (const row of distinctReports(snap.rows)) {
+  const reports = distinctReports(snap.rows)
+  for (const row of reports) {
     const t = byId.get(row.id)
     if (!t || !Number.isInteger(row.delay) || row.delay < 0 || row.delay > 240) continue
     const point = reportPoint(t, row.station, route, core)
@@ -377,6 +379,7 @@ export function updateFilter(filter, trips, snap, core, route) {
       count: (old?.count || 0) + 1,
     }
   }
+  updateStarts(filter, trips, reports, snap, core)
   learnDrift(filter, outcomes, core)
   const groups = recordMethods(losses, pairs, core)
   const scales = learnTrafficScale(losses, impacts, core)
