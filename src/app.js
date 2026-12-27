@@ -397,7 +397,8 @@ function choose(k, v) {
     v,
   )
 }
-const badge = (t) => '<span class="badge" style="--c:' + color(t) + '">' + esc(t.kind) + '</span>'
+const badge = (t) =>
+  '<span class="badge" style="--c:' + color(t) + '">' + esc(t.jrService || t.kind) + '</span>'
 const delay = (t) => (t.delay > 0 ? '<small class="warn">晚 ' + t.delay + ' 分</small>' : '')
 const source = () =>
   w
@@ -461,7 +462,11 @@ async function load() {
       title()
       const f = $('#filter')
       if (f)
-        f.innerHTML = ['所有車種', ...new Set(trips.map((t) => t.kind)), ...(filter ? [filter] : [])]
+        f.innerHTML = [
+          '所有車種',
+          ...new Set(trips.map((t) => t.jrService || t.kind)),
+          ...(filter ? [filter] : []),
+        ]
           .filter((x, i, a) => a.indexOf(x) === i)
           .map((x) => opt(x, x, filter))
           .join('')
@@ -523,7 +528,7 @@ function render() {
       '">' +
       row(
         select('line', ['所有路線', ...lines()], line),
-        select('filter', ['所有車種', ...new Set(trips.map((t) => t.kind))], filter),
+        select('filter', ['所有車種', ...new Set(trips.map((t) => t.jrService || t.kind))], filter),
       ) +
       '<div id="radarList"></div>'
     radarList()
@@ -550,7 +555,7 @@ function render() {
       (tokyo
         ? '東京都交通局班表及動態推算，票價取自 GTFS，限都營路網內。'
         : jp
-          ? 'JR 西日本依當前區間推演，停靠與時間僅供模擬。'
+          ? 'JR 西日本依當前區間推演。京都、神戶線等部分快速車依同類班次推估通過站。停靠與時間僅供模擬。'
           : '使用當前時間及當日班表，北捷依近期進站資料推演，最多轉乘兩次。') +
       (jp ? '' : ' 票價為距離試算。') +
       '穩健轉乘優先避開公告區段，再比較轉乘緩衝及抵達時間。缺少誤差資料時每班預留 90 秒。</p><div id="plans">' +
@@ -701,7 +706,7 @@ function matches(v) {
   const t = v.t,
     q = query.trim().toLowerCase().replaceAll('台', '臺')
   return (
-    (!filter || t.kind === filter) &&
+    (!filter || (t.jrService || t.kind) === filter) &&
     (!line ||
       (t.line
         ? t.line === line || (jp && net.lines[line]?.includes(v.a) && net.lines[line]?.includes(v.b))
@@ -709,6 +714,7 @@ function matches(v) {
     (!q ||
       t.id.toLowerCase().includes(q) ||
       t.kind.includes(q) ||
+      t.jrService?.includes(q) ||
       (jp && String(t.dest || '').includes(q)) ||
       t.calls.some(([s]) => net.stops[s].name.replaceAll('台', '臺').includes(q)))
   )
@@ -925,6 +931,23 @@ function detail() {
       ? '<br>' + esc(t.line) + ' · 往 ' + esc(t.dest) + ' · 模擬至 ' + name(t.calls.at(-1)[0])
       : '') +
     (t.observed ? ' · 觀測 ' + name(t.observed) : '') +
+    (!w && t.jrService
+      ? '<br>' +
+        esc(t.jrService) +
+        (t.rapidZone ? ' · 部分區間快速' : '') +
+        (t.skipped
+          ? ' · 依同類班次推估通過 ' +
+            t.skipped +
+            ' 站 <a class="notice-source" href="' +
+            esc(t.patternSource) +
+            '" target="_blank" rel="noopener noreferrer">參考班次 ↗</a>' +
+            (t.reverseSource
+              ? ' · <a class="notice-source" href="' +
+                esc(t.reverseSource) +
+                '" target="_blank" rel="noopener noreferrer">含反向推估 ↗</a>'
+              : '')
+          : ' · 停站待核對')
+      : '') +
     (!w && t.quantized
       ? '<br>分鐘回報 ' +
         t.quantized.n +

@@ -1,4 +1,6 @@
 import { refreshNotices, noticesAt } from './notices.mjs'
+import { dailyPatterns } from './jr-patterns.mjs'
+import { serviceClass } from '../src/jr-service.js'
 import { refreshToei, tokyoData } from './toei.mjs'
 import { newWindows, updateWindows, windowStats } from '../src/jr-window.js'
 import { replayJR } from './jr-benchmark.mjs'
@@ -185,6 +187,7 @@ async function requestTDX(day) {
   }
 }
 async function japan() {
+  const patterns = dailyPatterns(date(Date.now(), 5), network)
   const entries = Object.entries(corridors)
   const all = []
   for (let i = 0; i < entries.length; i += 3) {
@@ -203,6 +206,7 @@ async function japan() {
             rows: trains
               .map((t) => {
                 const [a, b] = t.pos.split('_').map(jpId)
+                const jrService = serviceClass(t)
                 return {
                   id: t.no,
                   line,
@@ -210,11 +214,9 @@ async function japan() {
                   a,
                   b,
                   dir: t.direction ? 1 : -1,
-                  kind: /快速|大快|区快/.test(t.displayType)
-                    ? '快速'
-                    : t.displayType.includes('特急')
-                      ? '特急'
-                      : '普通',
+                  jrService,
+                  rapidZone: /高槻－明石間快速|西明石－高槻間快速/.test(t.typeChange || ''),
+                  kind: jrService.includes('快速') ? '快速' : jrService === '特急' ? '特急' : '普通',
                   delay: t.delayMinutes,
                   cars: t.numberOfCars,
                   dest: typeof t.dest === 'string' ? t.dest : t.dest?.text,
@@ -229,7 +231,7 @@ async function japan() {
   }
   const valid = all.filter((x) => x.status === 'fulfilled').map((x) => x.value)
   if (!valid.length) throw Error('JR 資料暫時無法讀取')
-  return combineReports(valid, latest.jp)
+  return { ...combineReports(valid, latest.jp), patterns: { ...(await patterns) } }
 }
 const latest = { tw: read('local/tdx-cache.json', null), jp: read('local/jr-latest.json', null) },
   busy = {}

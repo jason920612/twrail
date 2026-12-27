@@ -1,4 +1,5 @@
 import { cdf } from './interval-runtime.js'
+import { expressShift } from './jr-service.js'
 
 // A JR position report bounds a state transition, not a measured arrival.
 // Keep one immutable forecast per continuous approach, keyed by train.
@@ -68,24 +69,26 @@ function learn(g, p, end) {
 }
 export function updateWindows(state, snap, trips, route, core, issued) {
   if (!snap?.at || snap.at < state.at) return
+  const indexed = new Map(trips.map((t) => [t.id, t]))
+  const approaching = (p, row, t) =>
+    (!row.station || (p.express && t?.expressApproach)) &&
+    p.from === t?.calls[0][0] &&
+    p.to === t?.calls[1]?.[0]
   if (snap.at === state.at) {
     for (const row of snap.rows) {
       const p = state.pending[row.id]
       if (
         p &&
-        !row.station &&
+        approaching(p, row, indexed.get(row.id)) &&
         p.last === (row.at ?? snap.at) &&
         p.dir === row.dir &&
         p.kind === row.kind &&
-        p.dest === row.dest &&
-        [row.a, row.b].includes(p.from) &&
-        [row.a, row.b].includes(p.to)
+        p.dest === row.dest
       )
         row.window = p.window
     }
     return
   }
-  const indexed = new Map(trips.map((t) => [t.id, t]))
   const completed = []
   for (const row of snap.rows) {
     const at = row.at ?? snap.at
@@ -93,13 +96,12 @@ export function updateWindows(state, snap, trips, route, core, issued) {
     const t = indexed.get(row.id)
     const same = p && p.dir === row.dir && p.kind === row.kind && p.dest === row.dest
     if (p && at <= p.last) {
-      if (same && at === p.last && !row.station && p.from === t?.calls[0][0] && p.to === t?.calls[1]?.[0])
-        row.window = p.window
+      if (same && at === p.last && approaching(p, row, t)) row.window = p.window
       continue
     }
     if (p) {
       const fresh = same && at - p.last <= 90000 && at - p.at <= 1200000
-      if (fresh && !row.station && p.from === t?.calls[0][0] && p.to === t?.calls[1]?.[0]) {
+      if (fresh && approaching(p, row, t)) {
         p.last = at
         row.window = p.window
         continue
@@ -108,33 +110,43 @@ export function updateWindows(state, snap, trips, route, core, issued) {
       else state.unmatched++
       delete state.pending[row.id]
     }
-    if (row.station || !t || t.calls.length < 2 || issued - at > 90000 || at > issued + 5000) continue
+    if (
+      !t ||
+      (row.station && !t.expressApproach) ||
+      t.calls.length < 2 ||
+      issued - at > 90000 ||
+      at > issued + 5000
+    )
+      continue
     const [from, , dep] = t.calls[0],
       [to, arr] = t.calls[1]
     const metres = Math.min(100000, Math.max(1, Math.ceil(route(from, to).len)))
     const midnight = at - ((at + 32400000) % 86400000)
     const raw = midnight + arr * 1000
     if (raw <= issued || raw - at > 3600000 || arr <= dep) continue
+    const family = t.expressApproach ? 'express-' + row.jrService : row.kind
     const key = [
-      row.kind,
+      family,
       row.entered && !row.initial ? 'observed' : 'unknown',
       Math.min(8, Math.floor(metres / 1000)),
     ].join('/')
     const g = (state.groups[key] ??= initial())
-    const sectionKey = JSON.stringify([row.kind, from, to, !!(row.entered && !row.initial)])
+    const sectionKey = JSON.stringify([family, from, to, !!(row.entered && !row.initial)])
     const local = ((state.sections ??= {})[sectionKey] ??= { n: 0, weights: initial().weights })
     const shift = state.legacy
       ? estimate(g, false)
       : core.sectionShift(estimate(g), estimate(local), Math.min(1000000, local.n))
     const floor = core.runFloor(metres, 360)
-    const trial = Math.max(
-      Math.ceil(issued / 1000 + 2) * 1000,
-      midnight + (dep + floor) * 1000,
-      raw + shift * 1000,
-    )
-    const applied = g.n >= 10 && g.trial < g.raw && g.trialMisses <= g.misses
+    const adjusted = t.expressApproach
+      ? expressShift(arr - dep, (at - midnight) / 1000 - dep, metres, shift)
+      : null
+    const trial = adjusted
+      ? raw + adjusted.shift * 1000
+      : Math.max(Math.ceil(issued / 1000 + 2) * 1000, midnight + (dep + floor) * 1000, raw + shift * 1000)
+    const applied = trial > issued && g.n >= 10 && g.trial < g.raw && g.trialMisses <= g.misses
     const expected = applied ? trial : raw
     const window = { from, to, expected, applied, samples: g.n, delta: (expected - raw) / 1000 }
+    if (adjusted) window.runShift = shift
     row.window = window
     state.pending[row.id] = {
       from,
@@ -144,6 +156,7 @@ export function updateWindows(state, snap, trips, route, core, issued) {
       dest: row.dest,
       key,
       sectionKey,
+      express: !!t.expressApproach,
       at,
       last: at,
       issued,

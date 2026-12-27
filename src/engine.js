@@ -1,6 +1,7 @@
 import { motionTimes } from './toei.js'
 import { metroLines } from './metro.js'
 import { japanPath } from './japan.js'
+import { patternCalls } from './jr-service.js'
 import { interchanges } from './planner.js'
 export { plans } from './planner.js'
 import { profiles, inferCalls } from './quantized.js'
@@ -196,7 +197,8 @@ function rawTrips(data, jp, net, route, core) {
     }
     if (calls.length === 1) calls.unshift([previous, clock - 125, clock - 120])
     const prediction = predictNext(data.model, t, start, path.slice(1, 6))
-    return { ...t, cars: t.cars || 8, calls, observed: t.station, prediction, windowShift }
+    const express = path.length > 1 && patternCalls(t, calls, data.snap.patterns, route, core, now)
+    return { ...t, cars: t.cars || 8, calls, observed: t.station, prediction, windowShift, ...express }
   })
 }
 export function locate(t, now, route, core) {

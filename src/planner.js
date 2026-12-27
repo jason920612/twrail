@@ -108,7 +108,7 @@ export function plans(trains, from, to, now, route, core, walk = 300, robust = f
               boardingSequence: board.sequence,
               arrivalSequence: t.toei ? t.calls[index][3] : undefined,
               via: t.calls.slice(board.index, index + 1).map((c) => c[0]),
-              kind: t.kind,
+              kind: t.jrService || t.kind,
               origin,
               walkFrom,
               s,
