@@ -34,8 +34,12 @@ export function passengerArrival(t, index) {
     ? Math.max(call[1], projected)
     : call[1]
 }
-export function passedStop(t, call) {
-  return t.toei && call[3] < t.reportSequence
+export function passedStop(t, call, index) {
+  if (t.toei) return call[3] < t.reportSequence
+  const first = t.quantized?.firstAvailable
+  if (!first) return false
+  const i = index ?? t.calls.indexOf(call)
+  return i >= 0 && i < first
 }
 // These are scheduling buffers, not calibrated on-time probabilities.
 export function timingBuffer(train, index, early = false) {
@@ -99,7 +103,7 @@ export function plans(trains, from, to, now, route, core, walk = 300, robust = f
         distances.set(t, km)
       }
       for (const [index, [s, published, dep]] of t.calls.entries()) {
-        if (passedStop(t, t.calls[index])) continue
+        if (passedStop(t, t.calls[index], index)) continue
         const arr = passengerArrival(t, index)
         if (boards.length && (!t.toei || t.calls[index][5] !== 1)) {
           let best
@@ -141,6 +145,7 @@ export function plans(trains, from, to, now, route, core, walk = 300, robust = f
               late,
               notices,
               early: board.early,
+              boarding: board.boarding,
               connection: board.connection,
               chance: round
                 ? core.transfer(
@@ -168,14 +173,13 @@ export function plans(trains, from, to, now, route, core, walk = 300, robust = f
           for (const prev of state.get(source) || []) {
             if (dep < prev.arrival + time || prev.legs.some((l) => l.id === t.id)) continue
             const early = timingBuffer(t, index, true)
-            const link =
-              round || firstWalk || source !== s
-                ? connection(core, dep - prev.arrival, walk, prev.late, early)
-                : null
+            const initial = !round && !firstWalk && source === s
+            const link = connection(core, dep - prev.arrival, time, prev.late, early)
             boards.push({
               early,
-              connection: link,
-              deficit: link ? Math.max(prev.deficit, -link.margin) : 0,
+              boarding: initial ? link : null,
+              connection: initial ? null : link,
+              deficit: Math.max(prev.deficit, -link.margin),
               km: km[index],
               index,
               sequence: t.toei ? t.calls[index][3] : undefined,

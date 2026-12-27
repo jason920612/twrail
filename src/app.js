@@ -116,6 +116,11 @@ function stopJourney() {
 function trackPlan(index) {
   const item = options[index]
   if (!item) return
+  if (staleBoarding(item)) {
+    plan()
+    toast('上車時間已變動，請確認更新後的班次')
+    return
+  }
   journey = {
     legs: structuredClone(item.legs),
     index: 0,
@@ -567,14 +572,17 @@ function render() {
           ? 'JR 西日本依當前區間推演。京都、神戶線等部分快速車依同類班次推估通過站。停靠與時間僅供模擬。'
           : '使用當前時間及當日班表，北捷依近期進站資料推演，最多轉乘兩次。') +
       (jp ? '' : ' 票價為距離試算。') +
-      '穩健轉乘優先避開公告區段，再比較轉乘緩衝及抵達時間。缺少誤差資料時每班預留 90 秒。</p><div id="plans">' +
+      '穩健轉乘優先避開公告區段，再比較首班上車及轉乘緩衝，最後比較抵達時間。同站出發假設已在月台，缺少誤差資料時每班預留 90 秒。</p><div id="plans">' +
       planHTML +
       '</div>'
   }
   if (tab === 2) {
     const board = []
     for (const t of trips)
-      for (const [s, a, d] of t.calls) if (s === station && d >= now) board.push({ t, a, d })
+      for (const [i, call] of t.calls.entries()) {
+        const [s, a, d] = call
+        if (s === station && d >= now && !passedStop(t, call, i)) board.push({ t, a, d })
+      }
     el.innerHTML =
       choose('station', station) +
       row(btn('locate', ico(MapPin) + '定位'), btn('start', '由此出發')) +
@@ -836,18 +844,49 @@ function transferNote(link) {
     '</small>'
   )
 }
+function staleBoarding(item) {
+  const first = item.legs[0]
+  const link = first.boarding || first.connection
+  const time = first.start - (first.walkFrom ? walk : 0)
+  return time < now || (link?.margin >= 0 && time - link.reserve < now)
+}
+function boardingNote(leg) {
+  const link = leg.boarding
+  if (!link?.reserve) return ''
+  return link.margin < 0
+    ? '<small class="warn">可能提早開車，已過建議上車時間 ' +
+        hh(leg.start - link.reserve) +
+        '，請確認月台資訊</small>'
+    : '<small>建議 ' +
+        hh(leg.start - link.reserve) +
+        ' 前到月台 · 預留 ' +
+        duration(link.reserve) +
+        '</small>'
+}
 function plan() {
   const results = plans(trips, from, to, now, route, core, walk, sort === '穩健轉乘')
   if (sort === '最少轉乘') results.sort((a, b) => a.legs.length - b.legs.length)
   if (sort === '最低估價') results.sort((a, b) => a.price - b.price)
   options = results.slice(0, 10)
+  const fastest = results.reduce((best, r) => (r.arrival < best.arrival ? r : best), results[0])
+  const difference = options[0]?.arrival - fastest?.arrival
   planHTML =
     alertButton() +
+    (sort === '穩健轉乘' && difference > 0
+      ? card(
+          '穩健首選比最快方案晚 ' +
+            duration(Math.ceil(difference)) +
+            ' 抵達。最快方案預計 ' +
+            hh(fastest.arrival) +
+            ' 抵達。' +
+            btn('fastest', '查看最快抵達', 'full'),
+        )
+      : '') +
     (options
       .map((r, index) =>
         card(
           '<div class="between"><b>' +
-            hh(r.arrival).slice(0, 5) +
+            hh(r.arrival) +
             ' 抵達</b><small>' +
             (tokyo && r.legs.every((l) => l.fare != null && l.origin.startsWith('JT')) && r.price > 0 && !w
               ? '約 ¥' + r.price
@@ -868,11 +907,11 @@ function plan() {
                   ' ' +
                   esc(l.id) +
                   '<p>' +
-                  hh(l.start).slice(0, 5) +
+                  hh(l.start) +
                   ' ' +
                   platformName(l.origin) +
                   ' → ' +
-                  (l.arr > l.published ? hh(l.arr) : hh(l.arr).slice(0, 5)) +
+                  hh(l.arr) +
                   ' ' +
                   platformName(l.s) +
                   '</p>' +
@@ -883,6 +922,7 @@ function plan() {
                       duration(l.arr - l.published) +
                       '</small>'
                     : '') +
+                  boardingNote(l) +
                   transferNote(l.connection) +
                   noticeLabel(l.notices) +
                   '</div>',
@@ -1531,6 +1571,10 @@ document.addEventListener('click', async (e) => {
     openTab(1)
   }
   if (act === 'plan') plan()
+  if (act === 'fastest') {
+    sort = $('#sort').value = '最快抵達'
+    plan()
+  }
   if (act === 'track') trackPlan(+id)
   if (act === 'rideCheck') checkRide()
   if (act === 'clearRideChecks') {
@@ -1901,6 +1945,7 @@ async function init() {
     if ($('#seek') && !$('#seek').matches(':active')) $('#seek').value = Math.floor(now)
     refresh(w ? carry : 0)
     if (t - lastClock > 6000) {
+      if (tab === 1 && planHTML && options.some(staleBoarding)) plan()
       showTrip()
       radarList()
       lastClock = t

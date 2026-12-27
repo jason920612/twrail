@@ -142,6 +142,7 @@ function rawTrips(data, jp, net, route, core) {
           calls,
           bounds,
           quantized: {
+            firstAvailable: state.index + Number(!!state.offset),
             method: state.method,
             methodSamples: state.methodSamples,
             rangeSamples,
