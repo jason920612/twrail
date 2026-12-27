@@ -1933,6 +1933,27 @@ function metroCard() {
   const r = b?.receipt
   const metric = (x, n) => x.mae + ' 秒 · ' + ((100 * x.hits) / n).toFixed(1) + '%'
   const f = m.forward
+  const sample = b?.batch
+  const live = f?.batch
+  const batches = sample?.n
+    ? card(
+        '<h3>北捷 · 分鐘與批次推算</h3>' +
+          group('今日後 1/3 批次發出的配對', sample.n + ' 筆') +
+          '<small>平均絕對誤差 · 15 秒內比例</small>' +
+          group('固定第 30 秒', metric(sample.midpoint, sample.n)) +
+          group('當前回報 · 原模型', metric(sample.baseline, sample.n)) +
+          group('當前回報 · 加入批次', metric(sample.current, sample.n)) +
+          group('下一筆 · 原模型', metric(sample.plain, sample.n)) +
+          group('下一筆 · 加入批次', metric(sample.corrected, sample.n)) +
+          group('下一筆誤差 P95', sample.plain.p95 + ' → ' + sample.corrected.p95 + ' 秒') +
+          '<p>只用回報分鐘、批次順序與筆數，依約 31 秒的抓取週期推算。兩組共用站間模型，都看不到來源與收件秒數。核對的是更新時間，並非實際到站。</p>' +
+          (live?.n
+            ? group('即時鎖定 · 提前至少 30 秒', live.n + ' 筆') +
+              group('下一筆 · 原模型', metric(live.plain, live.n)) +
+              group('下一筆 · 加入批次', metric(live.corrected, live.n))
+            : '<small>等待新預測配對</small>'),
+      )
+    : ''
   const forward = f
     ? card(
         '<h3>北捷 · 即時預測驗證</h3>' +
@@ -1982,6 +2003,7 @@ function metroCard() {
     : ''
   return (
     forward +
+    batches +
     receipt +
     experiment +
     card(

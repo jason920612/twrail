@@ -6,7 +6,7 @@ import { serviceClass } from '../src/jr-service.js'
 import { refreshToei, tokyoData } from './toei.mjs'
 import { newWindows, updateWindows, windowStats } from '../src/jr-window.js'
 import { replayJR } from './jr-benchmark.mjs'
-import { receiptStudy, forwardBatch, forwardStats } from '../src/receipt-study.js'
+import { batchStudy, receiptStudy, forwardBatch, forwardStats } from '../src/receipt-study.js'
 import { downloadTimes } from './metro-times.mjs'
 import { study, distinctUpdates } from '../src/minute-study.js'
 import { normalizeHSR } from '../src/hsr.js'
@@ -432,6 +432,7 @@ function blindStats(now) {
   const distinct = distinctUpdates(rows)
   const { reports, matched, errors } = study(distinct, route, rail)
   const receipt = receiptStudy(distinct, route, rail)
+  const batch = batchStudy(distinct, route, rail)
   const score = (xs) =>
     xs.length
       ? {
@@ -452,6 +453,10 @@ function blindStats(now) {
     intervalNext: score(errors.intervalNext),
     timedCurrent: score(errors.timedCurrent),
     timedNext: score(errors.timedNext),
+    batch: {
+      n: batch.current.length,
+      ...Object.fromEntries(Object.entries(batch).map(([k, v]) => [k, score(v)])),
+    },
     receipt: {
       n: receipt.plain.length,
       plain: score(receipt.plain),

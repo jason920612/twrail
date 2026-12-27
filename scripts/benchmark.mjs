@@ -1,6 +1,6 @@
 import { compareToei } from './toei-benchmark.mjs'
 import { compareJR } from './jr-benchmark.mjs'
-import { receiptStudy } from '../src/receipt-study.js'
+import { batchStudy, receiptStudy } from '../src/receipt-study.js'
 import { study, distinctUpdates } from '../src/minute-study.js'
 import fs from 'node:fs'
 import { geometry } from '../src/engine.js'
@@ -187,6 +187,9 @@ console.log(
       tokyo: compareToei(route, core, report),
       jrWindows: compareJR(net, route, core),
       terminalComparison: { fixedDwell: compareTerminals(oldRoute), pooled: compareTerminals(route) },
+      minuteBatches: Object.fromEntries(
+        Object.entries(batchStudy(updates, route, core)).map(([k, v]) => [k, report(v)]),
+      ),
       receipt: Object.fromEntries(
         Object.entries(receiptStudy(distinctUpdates(blind), route, core)).map(([k, v]) => [k, report(v)]),
       ),

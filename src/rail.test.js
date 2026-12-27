@@ -1112,3 +1112,46 @@ test('JR section corrections pool sparse observations and round signed medians t
         assert.equal(core.sectionShift(pooled, section, n), expected)
       }
 })
+
+import { batchInputs, batchStudy } from './receipt-study.js'
+test('Minute batches hide both clocks and preserve forecasts across restarts', () => {
+  const group = (minute, received, station, next) =>
+    Array.from({ length: 10 }, (_, i) => ({
+      at: minute * 60 + (i < 4 ? 58 : 62),
+      received,
+      station,
+      next,
+      dest: 'D' + i,
+    }))
+  const a = group(10, 670, 'A', 'B'),
+    b = group(12, 792, 'B', 'C')
+  const path = () => ({ len: 1056 })
+  const rows = [...a, ...b]
+  const masked = batchInputs(rows, core)
+  assert.equal(batchInputs(a.map(r=>({...r,at:615})),core)[0].stop,60)
+  assert.equal(masked[0].start, 48)
+  assert.equal(masked[4].stop, 19)
+  assert.deepEqual(
+    masked,
+    batchInputs(
+      rows.map((r) => ({ ...r, at: Math.floor(r.at / 60) * 60 + 15, received: r.received * 3 })),
+      core,
+    ),
+  )
+  const state = {}
+  forwardBatch(state, a, 670, path, core)
+  const restored = JSON.parse(JSON.stringify(state))
+  const frozen = restored.batch.pending[0][1][0].corrected.center
+  forwardBatch(restored, b, 792, path, core)
+  assert.equal(forwardStats(restored).batch.n, 10)
+  assert.equal(restored.batch.history[0][1], Math.abs(b[0].at - Math.round(frozen)))
+  assert.equal(batchStudy(rows, path, core).current.length, 0)
+  const warm = [
+    { at: 60, received: 61 },
+    { at: 120, received: 121 },
+    { at: 180, received: 181 },
+  ]
+  const holdout = batchStudy([...warm, ...rows], path, core)
+  assert.equal(holdout.current.length, 10)
+  assert.deepEqual(holdout, batchStudy([...warm, ...a.reverse(), ...b.reverse()], path, core))
+})

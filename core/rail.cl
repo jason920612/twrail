@@ -263,3 +263,15 @@ fn sectionShift implements SectionShift {
     let shift [pooled,section,samples] = ((pooled+120)*8+(section+120)*samples*2+samples+4)/(samples*2+8);
     return [shift] = shift>240 ? 120 : shift-120;
 }
+
+// Approximate the span of one side of a split polling window.
+// Only counts are visible. A nonempty group occupies at least one second.
+intent BatchSpan<i64>(count:1..100000, total:1..100000, cadence:1..60) -> 1..60 {
+    uses [];
+    requires count <= total;
+    ensures result == ((count*cadence*2+total)/(total*2)<1 ? 1 : ((count*cadence*2+total)/(total*2)>60 ? 60 : (count*cadence*2+total)/(total*2)));
+}
+fn batchSpan implements BatchSpan {
+    let span [count,cadence,total] = (count*cadence*2+total)/(total*2);
+    return [span] = span<1 ? 1 : (span>60 ? 60 : span);
+}

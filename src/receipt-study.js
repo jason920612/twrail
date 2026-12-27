@@ -51,7 +51,7 @@ export function inferReceipt(lag, minute, received, prior, core) {
 
 // Process in actual backend receipt order. Freeze both predictions before
 // matching later updates. Only the scorer sees the original seconds.
-export function receiptForecasts(masked, route, core, state = {}) {
+export function receiptForecasts(masked, route, core, state = {}, batchOnly = false) {
   const lag = (state.lag ??= newLag()),
     terminals = (state.terminals ??= {}),
     pending = new Map(state.pending),
@@ -78,7 +78,9 @@ export function receiptForecasts(masked, route, core, state = {}) {
         Math.abs((r.minute - p.minute) * 60 - p.base) <= 85,
     )
     const prev = matches.length === 1 ? matches[0] : null
-    const corrected = inferReceipt(lag, r.minute, r.received, prev?.corrected, core)
+    const corrected = batchOnly
+      ? inferBatch(r, prev?.corrected, core)
+      : inferReceipt(lag, r.minute, r.received, prev?.corrected, core)
     const plain = prev
       ? condition(r.minute, prev.plain, core, 1000, false)
       : { center: r.minute * 60 + 30, sigma: 17.32 }
@@ -124,6 +126,70 @@ export function receiptForecasts(masked, route, core, state = {}) {
   state.pending = [...pending]
   return out
 }
+
+// Only a batch ordinal and the nominal poll interval survive masking.
+// Never use within-batch ordering, even if the provider sorts by seconds.
+const cadence = 31
+export function batchInputs(rows, core, clock = {}) {
+  const groups = new Map()
+  for (const [id, { day, station, dest, next, at, received }] of rows.entries()) {
+    if (!Number.isFinite(received)) continue
+    if (!groups.has(received)) groups.set(received, [])
+    groups.get(received).push({ day, station, dest, next, minute: Math.floor(at / 60), id })
+  }
+  let { last, ordinal = 0 } = clock
+  const masked = []
+  for (const batch of groups.values()) {
+    ordinal++
+    const counts = new Map()
+    for (const r of batch) counts.set(r.minute, (counts.get(r.minute) || 0) + 1)
+    const low = Math.min(...counts.keys()),
+      high = Math.max(...counts.keys())
+    const stable = batch.length >= 8 && batch.length <= 100000
+    let end
+    for (const r of batch) {
+      let start = 0,
+        stop = 60
+      if (stable && high - low === 1) {
+        const span = core.batchSpan(counts.get(r.minute), batch.length, cadence)
+        if (r.minute === low) start = 60 - span
+        else stop = end = span
+      } else if (stable && high === low && last && last.day === r.day) {
+        if (last.minute === low && last.end && last.end < 60) {
+          start = last.end
+          stop = end = Math.min(60, start + cadence)
+        } else if (last.minute === low - 1) stop = end = cadence
+      }
+      masked.push({ ...r, received: ordinal * cadence, start, stop })
+    }
+    last = stable && high - low <= 1 ? { day: batch[0].day, minute: high, end } : undefined
+  }
+  Object.assign(clock, { last, ordinal })
+  return masked
+}
+function inferBatch(r, prior, core) {
+  const { minute, start, stop } = r
+  if (stop <= start || stop - start === 60)
+    return prior ? condition(minute, prior, core, 1000, false) : { center: minute * 60 + 30, sigma: 17.32 }
+  const center = minute * 60 + (start + stop - 1) / 2
+  const sigma = Math.hypot(5, (stop - start) / Math.sqrt(12))
+  const weight = prior ? sigma ** 2 / (sigma ** 2 + prior.sigma ** 2) : 0
+  const shift = prior ? weight * Math.max(-20, Math.min(20, prior.center - center)) : 0
+  return { center: Math.round(center + shift), sigma }
+}
+export function batchStudy(rows, route, core) {
+  const masked = batchInputs(rows, core)
+  const predictions = receiptForecasts(masked, route, core, {}, true)
+  const cutoff = Math.floor((((masked.at(-1)?.received || 0) / cadence) * 2) / 3) * cadence
+  const errors = { midpoint: [], baseline: [], current: [], plain: [], corrected: [] }
+  for (const [id, p] of predictions) {
+    if (p.issued <= cutoff) continue
+    const at = rows[id].at
+    errors.midpoint.push(Math.abs((at % 60) - 30))
+    for (const k of ['baseline', 'current', 'plain', 'corrected']) errors[k].push(Math.abs(at - p[k]))
+  }
+  return errors
+}
 export function receiptStudy(rows, route, core, state = {}) {
   const masked = rows.map(({ day, station, dest, next, at, received }, id) => ({
     day,
@@ -148,6 +214,22 @@ export function forwardBatch(state, raw, received, route, core) {
   if (!raw.length || received <= state.at) return
   const rows = raw.map((row) => ({ ...row, received }))
   const errors = receiptStudy(rows, route, core, state)
+  const live = (state.batch ??= { clock: {}, issued: {}, history: [] })
+  const inputs = batchInputs(rows, core, live.clock)
+  const tick = inputs[0].received
+  const predictions = receiptForecasts(inputs, route, core, live, true)
+  // Wall time is available only to the scorer, never to the batch model.
+  for (const [id, p] of predictions) {
+    const at = rows[id].at
+    if (at - live.issued[p.issued] >= 30)
+      live.history.push([Math.abs(at - p.plain), Math.abs(at - p.corrected)])
+  }
+  live.issued[tick] = received
+  for (const time of Object.keys(live.issued)) if (tick - Number(time) > 420) delete live.issued[time]
+  live.pending = live.pending
+    .map(([k, items]) => [k, items.filter((p) => tick - p.issued <= 420)])
+    .filter(([, items]) => items.length)
+  live.history = live.history.slice(-5000)
   state.pending = state.pending
     .map(([k, items]) => [k, items.filter((p) => received - p.issued <= 420)])
     .filter(([, items]) => items.length)
@@ -170,6 +252,7 @@ export function forwardStats(state) {
       : null
   return {
     n,
+    batch: state.batch ? forwardStats(state.batch) : undefined,
     pending: state.pending?.reduce((s, [, xs]) => s + xs.length, 0) || 0,
     plain: score(0),
     corrected: score(1),
